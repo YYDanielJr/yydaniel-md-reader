@@ -23,13 +23,15 @@
 6. 遵循现有四空格缩进、类型命名和 Qt 父子所有权约定。保留跨平台路径处理，把 Windows 特有逻辑放在相应条件中。
 7. 原生模块通过绝对路径按需加载。只在工作线程做图形排版，在主线程修改预览文档。保留单线程、体积预算、任务取消、失败回退和本地资源限制。避免在 C 接口两侧混用内存分配器。
 8. 即时编辑只修改定位可靠的源码片段。跨格式编辑保留选区外的成对标记，表格按行列映射，列表缩进要带上子项。跨单元格、对象和不明确的映射需要保护。图形更新、输入法预编辑和排版变化不得触发源码写回。新增语法要覆盖重复内容、保存、撤销、重做和未触及的原文。
-9. 大表格输入框仅在编辑当前格时存在，输入立即写回源码。改动该路径后按 README 使用 `INKPAGE_PROBE_TYPING`，检查快速输入和确认后的内容。保持 `docs/editing.md`、`docs/editing.png` 和便携包同步。
+9. 大表格输入框仅在编辑当前格时存在，输入立即写回源码。改动该路径后按 `docs/performance.md` 使用 `INKPAGE_PROBE_TYPING`，检查快速输入和确认后的内容。保持 `docs/editing.md`、`docs/editing.png` 和便携包同步。
 
 ## 验证和交付
 
-- 依照 README 配置与 Qt 套件匹配的 C++ 工具链，执行 `cmake --build build --parallel` 和 `ctest --test-dir build --output-on-failure`。测试只使用临时目录和独立设置。
+- 依照 `docs/build.md` 配置与 Qt 套件匹配的 C++ 工具链，执行 `cmake --build build --parallel` 和 `ctest --test-dir build --output-on-failure`。测试只使用临时目录和独立设置。
 - 原生模块使用 Rust 2024 和 Cargo，构建与打包使用同一个 `CARGO_HOME`。修改 Rust 代码后运行 `cargo fmt --manifest-path native/Cargo.toml --check`。更新依赖时检查锁文件、字体许可和打包清单。
 - 文件格式、保存、视图切换、快捷键和渲染行为的改动应补充回归测试。改布局时设置 `INKPAGE_SNAPSHOTS` 输出截图并检查。更新示例或主要布局后同步 `docs/split.png`。
-- 涉及大文档或资源占用时，按 README 在相同缩放、构建类型和样本下分别运行四种模式的 `inkpage_probe`。说明测试环境和测量口径。
-- 发布 Windows 包时在独立输出目录运行 `tools/package.ps1`。检查压缩包内的依赖、中文翻译和启动情况。禁止把本机 SDK 路径、构建目录、发布包或用户设置提交到 Git。
-- 功能、快捷键、限制、依赖或构建步骤变化时同步 README。任务结束前检查 `git diff --check` 和 `git status --short`，保留用户已有的改动。
+- 涉及大文档或资源占用时，按 `docs/performance.md` 在相同缩放、构建类型和样本下分别运行四种模式的 `inkpage_probe`。说明测试环境和测量口径。
+- 功能或限制变化时同步中英文 README、`docs/usage.md` 和示例。构建变化写入 `docs/build.md`，更新版本时维护 `CHANGELOG.md`。新增随包文件时同步 `tools/package.ps1` 并核对文档相对链接。
+- 发布 Windows 包时按 `docs/release.md` 映射 Rust 源码路径，在全新构建目录编译并使用独立的打包输出目录。检查本机路径、校验值、解压后的依赖、中文翻译、启动和离线图形。按 `THIRD_PARTY_NOTICES.md` 核对许可与源码提供要求。
+- 禁止把本机 SDK 路径、构建目录、发布包、凭据或用户设置提交到 Git。截图、样本和日志要脱敏。安全报告按 `SECURITY.md` 处理。
+- 任务结束前检查 `git diff --check`、`git diff --cached --check` 和 `git status --short`，保留用户已有的改动。

@@ -12,13 +12,26 @@ $qtBin = Split-Path -Parent (Get-Command windeployqt.exe).Source
 $qt = Split-Path -Parent $qtBin
 $folder = Join-Path $OutputDir "YYMarkdownReader"
 $archive = Join-Path $OutputDir "YYMarkdownReader-win64.zip"
-if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $archive)) {
+$checksum = "$archive.sha256"
+if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $checksum)) {
     throw "Choose an empty -OutputDir to avoid shipping old files."
 }
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
 $target = Join-Path $folder "YYMarkdownReader.exe"
 Copy-Item -LiteralPath $exe -Destination $target
 Copy-Item -LiteralPath (Join-Path $BuildDir "inkpage_render.dll") -Destination $folder
+# Release binaries can still contain absolute source paths in panic messages.
+foreach ($name in @("YYMarkdownReader.exe", "inkpage_render.dll")) {
+    $file = Get-Item -LiteralPath (Join-Path $folder $name)
+    $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($file.FullName)).Replace('\', '/')
+    foreach ($path in @($root, $env:USERPROFILE, $env:CARGO_HOME)) {
+        if ($path -and $text.IndexOf($path.Replace('\', '/'), [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            Write-Warning "$name contains a local path. Rebuild as described in docs/release.md before publishing."
+            break
+        }
+    }
+}
+$text = $null
 & windeployqt.exe --release --compiler-runtime --no-translations --no-opengl-sw `
     --no-system-d3d-compiler --no-system-dxc-compiler --no-quick-import `
     --skip-plugin-types "networkinformation,tls,generic,iconengines" --exclude-plugins qsvg $target
@@ -52,6 +65,8 @@ foreach ($package in $metadata.packages) {
 $qtLicense = Join-Path $qt "..\..\Licenses\LICENSE"
 if (Test-Path -LiteralPath $qtLicense) {
     Copy-Item -LiteralPath $qtLicense -Destination (Join-Path $notices.FullName "Qt.txt")
+} else {
+    Write-Warning "Qt license not found at $qtLicense. Review the Qt notices before distribution."
 }
 if (Test-Path -LiteralPath (Join-Path $folder "libstdc++-6.dll")) {
     $mingw = Split-Path -Parent (Split-Path -Parent (Get-Command g++.exe).Source)
@@ -59,14 +74,21 @@ if (Test-Path -LiteralPath (Join-Path $folder "libstdc++-6.dll")) {
         $source = Join-Path $mingw "licenses\$library"
         if (Test-Path -LiteralPath $source) {
             Copy-Item -LiteralPath $source -Destination $notices.FullName -Recurse
+        } else {
+            Write-Warning "Missing MinGW license directory: $source"
         }
     }
 }
-Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $folder
+foreach ($name in @("README.md", "README.en.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
+                    "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md")) {
+    Copy-Item -LiteralPath (Join-Path $root $name) -Destination $folder
+}
 $docs = New-Item -ItemType Directory -Force -Path (Join-Path $folder "docs")
-Copy-Item -LiteralPath (Join-Path $root "docs\split.png") -Destination $docs.FullName
-Copy-Item -LiteralPath (Join-Path $root "docs\graphics.md") -Destination $docs.FullName
-Copy-Item -LiteralPath (Join-Path $root "docs\editing.md") -Destination $docs.FullName
-Copy-Item -LiteralPath (Join-Path $root "docs\editing.png") -Destination $docs.FullName
+foreach ($name in @("usage.md", "build.md", "release.md", "performance.md",
+                    "editing.md", "graphics.md", "split.png", "editing.png")) {
+    Copy-Item -LiteralPath (Join-Path $root "docs\$name") -Destination $docs.FullName
+}
 Compress-Archive -LiteralPath $folder -DestinationPath $archive -CompressionLevel Optimal
-Get-Item -LiteralPath $archive | Select-Object FullName, Length
+$hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+"$hash  $(Split-Path -Leaf $archive)" | Set-Content -LiteralPath $checksum -Encoding ascii
+Get-Item -LiteralPath $archive, $checksum | Select-Object FullName, Length

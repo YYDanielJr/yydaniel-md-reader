@@ -1,0 +1,39 @@
+# YY Markdown Reader
+
+[简体中文](README.md) | [Build instructions in Chinese](docs/build.md) | [License](LICENSE)
+
+A native Markdown reader and editor built with C++20 and Qt 6 Widgets. It renders math and Mermaid diagrams offline through a Rust library loaded on demand. It does not embed a browser or require Node.js.
+
+![Source and rendered Markdown side by side](docs/split.png)
+
+## Run on Windows
+
+Version 0.4.0 has been tested on Windows 11 x64. The interface is in Simplified Chinese.
+
+If a Windows build is available in the repository's **Releases** section, extract the entire `YYMarkdownReader-win64.zip` archive and run `YYMarkdownReader.exe`. Keep the DLLs and plugin folders next to the executable. Open a UTF-8 Markdown file with `Ctrl+O` or drag it into the window.
+
+| Shortcut | Mode | What you can do |
+| --- | --- | --- |
+| Ctrl+1 | Source | Edit Markdown syntax directly. |
+| Ctrl+2 | Split | Edit source alongside the rendered preview. |
+| Ctrl+3 | Preview | Read without editing. |
+| Ctrl+4 | Live editing, experimental | Edit paragraphs, table cells and nested lists in place. Double-click rendered math or diagrams to edit their source. |
+
+Try the [editing sample](docs/editing.md) or [math and diagram sample](docs/graphics.md). Press `Ctrl+,` to change fonts, colors and the background. Live editing updates the underlying Markdown and shares its undo history. Switch to source mode for edits across paragraphs or table cells, link destinations and unsupported markup.
+
+## Build from source
+
+Use CMake 3.21+, Ninja, a C++20 compiler matching your Qt 6.8+ kit, Qt Widgets, Svg and Test, plus Rust and Cargo with 2024 edition support. The tested Windows configuration uses MinGW for Qt and the MSVC Rust toolchain with Visual Studio C++ Build Tools and the Windows SDK.
+
+Run these commands from the project root in PowerShell with the toolchain on your PATH. Adjust the Qt path first.
+
+```powershell
+$qt = "C:\Qt\6.11.1\mingw_64"
+$env:PATH = "$qt\bin;$env:PATH"
+cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" -DCMAKE_BUILD_TYPE=Release
+cargo fetch --manifest-path native/Cargo.toml --locked
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+See the [performance measurements](docs/performance.md), [contribution guide](CONTRIBUTING.md) and [security reporting policy](SECURITY.md). Original project code and documentation are distributed under the [MIT License](LICENSE). Dependencies and fonts have [separate terms](THIRD_PARTY_NOTICES.md).
