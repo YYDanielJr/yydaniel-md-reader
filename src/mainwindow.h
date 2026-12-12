@@ -52,7 +52,7 @@ private:
     void toggleSearch(bool show);
     void chooseFile();
     void setDocument(DocumentFile info, const QString &text, bool example = false);
-    void newDocument(bool example);
+    void newDocument(const QString &samplePath = {});
     bool maybeSave();
     bool save(bool saveAs);
     void rememberFile();

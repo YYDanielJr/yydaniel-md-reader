@@ -176,6 +176,145 @@ private slots:
         QVERIFY(view.verticalScrollBar()->maximum() == 0);
     }
 
+    void expressionBoundaries()
+    {
+        const auto parsed = extractExpressions(
+            "正文 $a_i + b^2$，\\(x\\)。\n"
+            "$5 and $10, \\$no\\$ and [价格](https://example.com/$test$)\n"
+            "`$literal$`  ``$inline$``\n"
+            "    $indented$\n"
+            "~~~~cpp\n"
+            "$keep$\n"
+            "~~~mermaid\n"
+            "graph TD\n"
+            "~~~\n"
+            "~~~~\n"
+            "\n"
+            "$$\n"
+            "\\int_0^1 x^2 \\, dx\n"
+            "$$\n"
+            "\n"
+            "\\[a+b\\]\n"
+            "\n"
+            "~~~latex\n"
+            "\\sqrt{x}\n"
+            "~~~\n"
+            "\n"
+            "~~~Mermaid\n"
+            "flowchart TD\n"
+            "  A --> B\n"
+            "~~~\n");
+        QCOMPARE(parsed.expressions.size(), 6);
+        QCOMPARE(parsed.expressions[0].body, "a_i + b^2");
+        QCOMPARE(parsed.expressions[1].kind, ExpressionKind::Inline);
+        QCOMPARE(parsed.expressions[2].kind, ExpressionKind::Display);
+        QCOMPARE(parsed.expressions[3].body, "a+b");
+        QCOMPARE(parsed.expressions[4].body, "\\sqrt{x}");
+        QCOMPARE(parsed.expressions[5].kind, ExpressionKind::Mermaid);
+        QVERIFY(parsed.markdown.contains("$5 and $10"));
+        QVERIFY(parsed.markdown.contains("$keep$"));
+        QVERIFY(parsed.markdown.contains("$inline$"));
+        QVERIFY(parsed.markdown.contains("$test$"));
+        const QString unfinished = "~~~mermaid\nA-->$x$\n";
+        QCOMPARE(extractExpressions(unfinished).markdown, unfinished);
+        QCOMPARE(extractExpressions("$$\nno end").markdown, "$$\nno end");
+        QCOMPARE(extractExpressions(QString("$x$ ").repeated(2000)).expressions.size(), 1024);
+    }
+
+    void nativeGraphics()
+    {
+        const auto path = QFINDTESTDATA("../docs/graphics.md");
+        QVERIFY(!path.isEmpty());
+        const auto text = QString::fromUtf8(contents(path));
+        const auto parsed = extractExpressions(text);
+        QCOMPARE(parsed.expressions.size(), 8);
+        Preview view;
+        view.resize(810, 880);
+        view.show();
+        view.render(text, {}, Colors(), 100);
+        QTRY_VERIFY_WITH_TIMEOUT(!view.isRendering(), 10000);
+        auto doc = view.document();
+        QCOMPARE(doc->toRawText().count(QChar::ObjectReplacementCharacter), 8);
+        QCOMPARE(view.horizontalScrollBar()->maximum(), 0);
+        QVERIFY(!doc->isModified());
+        QVERIFY(!doc->isUndoRedoEnabled());
+        for (int i = 0; i < 8; ++i) {
+            const auto url = QUrl("inkpage:render/" + QString::number(i));
+            const auto frame = doc->resource(QTextDocument::ImageResource, url).value<QImage>();
+            QVERIFY(frame.width() > 30);
+            QVERIFY(frame.height() > 10);
+            QVERIFY(frame.sizeInBytes() <= 8 * 1024 * 1024);
+            const auto bg = frame.pixel(0, 0);
+            bool different = false;
+            for (int y = 0; y < frame.height() && !different; ++y)
+                for (int x = 0; x < frame.width() && !different; ++x)
+                    different = frame.pixel(x, y) != bg;
+            QVERIFY(different);
+        }
+        capture(view, "native-light");
+        view.render("改动普通文字\n\n" + text, {}, Colors(), 130);
+        QVERIFY(!view.isRendering());
+        QCOMPARE(view.document()->toRawText().count(QChar::ObjectReplacementCharacter), 8);
+        view.resize(420, 720);
+        QTest::qWait(40);
+        QCOMPARE(view.horizontalScrollBar()->maximum(), 0);
+        view.setPalette(Colors(true).palette());
+        view.render(text, {}, Colors(true), 100);
+        QVERIFY(view.isRendering());
+        QTRY_VERIFY_WITH_TIMEOUT(!view.isRendering(), 8000);
+        capture(view, "native-dark");
+        view.verticalScrollBar()->setValue(view.verticalScrollBar()->maximum());
+        capture(view, "native-end");
+    }
+
+    void graphicsFallbackAndCancellation()
+    {
+        Preview view;
+        view.render("$x^2$ $x^2$ $z$", {}, Colors(), 100);
+        QTRY_VERIFY_WITH_TIMEOUT(!view.isRendering(), 5000);
+        QCOMPARE(view.document()->toRawText().count(QChar::ObjectReplacementCharacter), 3);
+        view.render("$x^2$ $\\frac{a}{$ $y$ $z$\n\n~~~mermaid\nunknownDiagram\n~~~", {}, Colors(), 100);
+        QTRY_VERIFY_WITH_TIMEOUT(!view.isRendering(), 5000);
+        const auto raw = view.document()->toRawText();
+        QCOMPARE(raw.count(QChar::ObjectReplacementCharacter), 3);
+        QVERIFY(raw.contains("unknownDiagram"));
+        QVERIFY(raw.contains("$\\frac{a}{$"));
+        view.render("$$a+b$$", {}, Colors(), 100);
+        QVERIFY(view.isRendering());
+        view.render("new document", {}, Colors(), 100);
+        QVERIFY(!view.isRendering());
+        QTest::qWait(100);
+        QCOMPARE(view.toPlainText(), "new document");
+        view.render("~~~mermaid\ngraph LR; A-->B\n~~~", {}, Colors(), 100);
+        view.release();
+        QVERIFY(!view.isRendering());
+        QVERIFY(view.document()->isEmpty());
+        view.render("$x^2$", {}, Colors(), 100);
+        QVERIFY(view.isRendering());
+        QTRY_VERIFY_WITH_TIMEOUT(!view.isRendering(), 5000);
+    }
+
+    void graphicsSourceRoundTrip()
+    {
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const auto path = temp.filePath("formula.md");
+        const auto original = contents(":/graphics.md");
+        QVERIFY(!original.isEmpty());
+        write(path, original);
+        QVERIFY(window.openFile(path));
+        const auto view = window.findChild<Preview *>();
+        const auto editor = window.findChild<Editor *>();
+        QTRY_VERIFY_WITH_TIMEOUT(!view->isRendering(), 8000);
+        window.setMode(MainWindow::Read);
+        window.setMode(MainWindow::Source);
+        QVERIFY(!window.isWindowModified());
+        QCOMPARE(editor->source().toUtf8(), original);
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(contents(path), original);
+    }
+
     void windowViews()
     {
         QSettings().setValue("theme", 1);

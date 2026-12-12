@@ -28,19 +28,44 @@ Windows 用户解压 `InkPage-win64.zip`，在解压后的目录运行 `InkPage.
 
 - 打开 UTF-8 文本，识别 BOM，保存时保留原 BOM 策略。按首个换行符确定 LF 或 CRLF，混合换行会被统一。无法解码或含 NUL 的文件会拒绝载入。
 - 保存前对已打开的同路径文件检查 SHA-256，磁盘内容改变时提示确认。通过 `QSaveFile` 写入并提交，切换或关闭文档前询问未保存的更改。
-- 预览采用 `QTextDocument::MarkdownDialectGitHub`，支持标题、强调、链接、表格、任务列表、引用和代码块。原始 HTML 按文本显示。未实现 Mermaid、数学公式排版或代码语言高亮。任务状态在源码中编辑。
+- 预览采用 `QTextDocument::MarkdownDialectGitHub`，支持标题、强调、链接、表格、任务列表、引用和代码块。原始 HTML 按文本显示。任务状态在源码中编辑。
 - 图片只读取文档所在目录及子目录。图片按钮可插入本地图片的相对路径。远程图片和无法读取的图片显示占位图。点击 HTTP 或 HTTPS 链接会打开系统浏览器。
 - 大纲按常见的井号式标题生成，跳过围栏代码。下划线式标题与复杂嵌套标题可能导致跳转位置有偏差。同步滚动按比例估算。
 
+## 数学公式与 Mermaid
+
+选择「更多 → 公式与图表示例」即可在应用里试用，也可打开 [示例文件](docs/graphics.md)。在并排或预览模式下自动排版，离线可用，无需安装 TeX、Node.js 或浏览器。
+
+| 内容 | Markdown 写法 |
+| --- | --- |
+| 行内公式 | `$E=mc^2$` 或 `\(a^2+b^2=c^2\)` |
+| 独立公式 | `$$\frac{1}{2}$$` 或 `\[\sqrt{x}\]`，可跨行 |
+| 公式代码块 | 以 `math`、`latex` 或 `tex` 标记的围栏代码块 |
+| Mermaid | 以 `mermaid` 标记的围栏代码块 |
+
+```mermaid
+flowchart LR
+    A[编辑] --> B[排版] --> C[预览]
+```
+
+公式使用 [RaTeX](https://github.com/erweixin/RaTeX) 与内嵌的 KaTeX 字体。图表使用 [mermaid-rs-renderer](https://github.com/1jehuang/mermaid-rs-renderer)。示例覆盖了积分、求和、矩阵、分段函数、流程图、时序图和饼图。两者支持常用语法，复杂宏、交互链接或特定样式可能与完整 LaTeX 和 Mermaid.js 有差异。请用顶层围栏书写图表。在公式中输入字面美元符号时请使用 `\$`。
+
+图形由原生动态库生成 SVG，再由 Qt SVG 绘制成透明或带背景的图像。首次排版时短暂显示省略号。无法解析的内容回退为原文，围栏内的内容以文本显示。预览中的图形无法直接全文检索，查找公式或图表源码请切到源码或并排模式。
+
 ## 构建和验证
 
-需要 CMake 3.21 以上、C++20 编译器、Qt 6.8 以上的 Widgets 与 Test 模块。使用与 Qt 套件匹配的编译器。已在 Windows 11 x64、Qt 6.11.1、MinGW 13.1 和 Ninja 上验证。下面以 PowerShell 为例，请将 Qt 根目录和版本替换成本机配置。
+需要 CMake 3.21 以上、C++20 编译器、Qt 6.8 以上的 Widgets、Svg 与 Test 模块，以及支持 Rust 2024 的稳定版 Rust 和 Cargo。使用与 Qt 套件匹配的 C++ 编译器。已在 Windows 11 x64、Qt 6.11.1、MinGW 13.1、Ninja 与 Rust 1.99 MSVC x64 上验证。Rust 的 MSVC 工具链还需要 Visual Studio 的 C++ 生成工具和 Windows SDK。两个工具链通过 C 接口通信。
+
+首次构建时 Cargo 根据 `native/Cargo.lock` 下载依赖，后续可离线构建。下面以 PowerShell 为例，请将 Qt 根目录和版本替换成本机配置。
 
 ```powershell
 $base = "C:\Qt"
 $qt = "$base\6.11.1\mingw_64"
 $env:PATH = "$qt\bin;$base\Tools\mingw1310_64\bin;$base\Tools\Ninja;$env:PATH"
 cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" -DCMAKE_BUILD_TYPE=Release
+$env:CARGO_HOME = "$PWD\build\cargo-home"
+cargo fetch --manifest-path native/Cargo.toml --locked
+$env:CARGO_NET_OFFLINE = "true"
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 .\build\InkPage.exe .\README.md
@@ -56,11 +81,15 @@ ctest --test-dir build --output-on-failure
 .\tools\package.ps1 -BuildDir build -OutputDir dist
 ```
 
-程序动态链接 Qt Core、Gui、Widgets。Windows 包包含 Qt 运行库、Qt 插件和编译器运行库。随附说明位于 `licenses`，Qt 对应版本的源码可从 [Qt 源码存档](https://download.qt.io/archive/qt/) 获取。
+程序动态链接 Qt Core、Gui、Widgets 和 Svg。请随应用保留 `inkpage_render.dll`。打包脚本通过同一个 `CARGO_HOME` 离线读取依赖和许可文件。Qt、原生渲染库、字体和运行库的说明位于 `licenses`，Qt 对应版本的源码可从 [Qt 源码存档](https://download.qt.io/archive/qt/) 获取。
 
 ## 资源占用
 
-源码使用 `QPlainTextEdit`。只看源码时释放预览文档。直接以预览模式打开文件时延迟创建源码排版，已编辑的文档保留撤销历史。并排输入结束后按文档长度等待 140、330 或 650 毫秒再更新预览，空闲时没有轮询。预览更新仍在主线程全量解析，复杂长文可能有短暂延迟。
+源码使用 `QPlainTextEdit`。只看源码时释放预览文档和图形缓存。直接以预览模式打开文件时延迟创建源码排版，已编辑的文档保留撤销历史。并排输入结束后按文档长度等待 140、330 或 650 毫秒再更新预览，空闲时没有轮询。Markdown 本身仍在主线程全量解析，复杂长文可能有短暂延迟。
+
+首次遇到公式或图表才加载原生渲染库。单个低优先级工作线程处理缺失项，相同内容和主题共用结果。过期任务的结果会丢弃。缩放和调整分栏宽度时直接缩放已有图像。图形缓存预算为 12 MiB，一份预览中的图形像素数据预算为 16 MiB，两者共享图像数据。这些数值不包括解析过程中的临时分配。
+
+每份文档最多排版 1,024 个公式和图表。单个公式上限为 4 KiB UTF-8，单个图表上限为 16 KiB、256 行、160 个节点和 320 条边。超限时保留文本。局部图片和图形使用独立预算。
 
 超过约 52 万个 UTF-16 代码单元或 12,000 行时暂停源码高亮。打开超过 4 MiB 的文件会提示先进入源码模式。单张图片解码前检查像素总数，目标长边最多 1,600 像素，每份预览的已接收图像数据预算为 24 MiB。Windows 默认使用 GDI 字体后端以降低内存占用。可设置 `$env:QT_QPA_PLATFORM = "windows"` 使用 Qt 的默认后端。
 
@@ -72,13 +101,14 @@ $para = "## 标题 Markdown`n`n这里包含 **加粗**、普通文字和一段�
 [System.IO.File]::WriteAllText("$PWD\build\sample.md", ($para * 1000))
 foreach ($mode in @("source", "split", "read")) {
     .\build\inkpage_probe.exe $mode .\build\sample.md
+    .\build\inkpage_probe.exe $mode .\docs\graphics.md
 }
 ```
 
-在上述 Windows Release 环境、125% 缩放和 97,000 字节测试文件下的单次记录如下。空闲时未观察到 CPU 时间增量，受系统计时精度限制。未与 Electron 应用做同机对照。
+下表是 0.2.0 在上述 Windows Release 环境、125% 缩放下的单次记录。普通文件有 97,000 字节，图文示例有 882 字节，含 5 个公式和 3 张图表。探针等待后台排版完成后再采样。6 次空闲采样均未观察到 CPU 时间增量，受系统计时精度限制。未与 Electron 应用做同机对照。
 
-| 视图 | 私有提交量 | 工作集 |
-| --- | ---: | ---: |
-| 源码 | 21.60 MiB | 49.75 MiB |
-| 并排 | 35.96 MiB | 62.53 MiB |
-| 预览 | 28.95 MiB | 56.96 MiB |
+| 视图 | 普通文件私有提交量 | 普通文件工作集 | 图文示例私有提交量 | 图文示例工作集 |
+| --- | ---: | ---: | ---: | ---: |
+| 源码 | 21.16 MiB | 50.12 MiB | 17.02 MiB | 46.09 MiB |
+| 并排 | 34.03 MiB | 62.04 MiB | 36.80 MiB | 61.47 MiB |
+| 预览 | 28.58 MiB | 57.14 MiB | 35.60 MiB | 60.36 MiB |

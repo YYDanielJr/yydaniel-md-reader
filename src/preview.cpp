@@ -178,6 +178,7 @@ Preview::Preview(QWidget *parent) : QTextBrowser(parent)
     setOpenExternalLinks(false);
     setAcceptDrops(false);
     setPlaceholderText(QStringLiteral("预览"));
+    connect(&graphics, &Graphics::ready, this, &Preview::graphicsReady);
     connect(this, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
         if (url.scheme() == "https" || url.scheme() == "http") {
             QDesktopServices::openUrl(url);
@@ -201,6 +202,8 @@ Preview::Preview(QWidget *parent) : QTextBrowser(parent)
 
 void Preview::render(const QString &source, const QString &directory, const Colors &theme, int zoom)
 {
+    const auto parsed = extractExpressions(source);
+    graphics.cancel(parsed.expressions.isEmpty());
     colors = theme;
     auto doc = new MarkdownDocument(directory, this);
     doc->setLayoutEnabled(false);
@@ -209,8 +212,9 @@ void Preview::render(const QString &source, const QString &directory, const Colo
     doc->setDocumentMargin(26);
     doc->setIndentWidth(26);
     const QTextDocument::MarkdownFeatures dialect = QTextDocument::MarkdownDialectGitHub;
-    doc->setMarkdown(source, dialect | QTextDocument::MarkdownNoHTML);
+    doc->setMarkdown(parsed.markdown, dialect | QTextDocument::MarkdownNoHTML);
     styleBlocks(doc, theme, pixels);
+    graphics.insert(doc, parsed, theme.paper.lightness() < 128, zoom);
     doc->setModified(false);
     doc->setLayoutEnabled(true);
     replaceDocument(doc);
@@ -227,6 +231,7 @@ void Preview::replaceDocument(QTextDocument *next)
 
 void Preview::release()
 {
+    graphics.cancel(true);
     replaceDocument(new QTextDocument(this));
 }
 

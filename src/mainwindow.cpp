@@ -106,6 +106,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(editor->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { syncScroll(true); });
     connect(preview->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { syncScroll(false); });
     connect(preview, &Preview::openRequested, this, &MainWindow::openFile, Qt::QueuedConnection);
+    connect(preview, &Preview::graphicsReady, this, [this] { syncScroll(true); });
     connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &MainWindow::applyAppearance);
     for (auto *view : {editor->viewport(), preview->viewport()})
         view->installEventFilter(this);
@@ -221,7 +222,7 @@ void MainWindow::buildCommands(QHBoxLayout *row)
         auto action = menu->addAction(label, key, this, fn);
         addAction(action);
     };
-    add("新建", QKeySequence::New, [this] { newDocument(false); });
+    add("新建", QKeySequence::New, [this] { newDocument(); });
     add("打开…", QKeySequence::Open, [this] { chooseFile(); });
     recent = menu->addMenu("最近打开");
     connect(menu, &QMenu::aboutToShow, this, [this] {
@@ -292,9 +293,10 @@ void MainWindow::buildCommands(QHBoxLayout *row)
     auto more = button(right, Glyph::More, "更多");
     auto extra = new QMenu(more);
     menuButton(more, extra);
-    extra->addAction("打开示例", this, [this] { newDocument(true); });
+    extra->addAction("打开示例", this, [this] { newDocument(":/example.md"); });
+    extra->addAction("公式与图表示例", this, [this] { newDocument(":/graphics.md"); });
     extra->addAction("关于墨页", this, [this] {
-        QMessageBox::about(this, "关于墨页", "墨页  0.1.0\nMarkdown 阅读与编辑\n\nQt " QT_VERSION_STR);
+        QMessageBox::about(this, "关于墨页", "墨页  " INKPAGE_VERSION "\nMarkdown 阅读与编辑\n\nQt " QT_VERSION_STR);
     });
 }
 
@@ -601,20 +603,21 @@ void MainWindow::findText(bool backward, bool incremental)
 void MainWindow::start()
 {
     if (!settings.value("started", false).toBool()) {
-        newDocument(true);
+        newDocument(":/example.md");
         settings.setValue("started", true);
     } else if (mode == Read) {
         setMode(Split);
     }
 }
 
-void MainWindow::newDocument(bool showExample)
+void MainWindow::newDocument(const QString &samplePath)
 {
     if (!maybeSave())
         return;
     if (mode == Read)
         setMode(Split);
-    QFile sample(":/example.md");
+    const bool showExample = !samplePath.isEmpty();
+    QFile sample(samplePath);
     if (showExample && !sample.open(QIODevice::ReadOnly)) {
         QMessageBox::warning(this, "无法打开示例", sample.errorString());
         return;

@@ -1,7 +1,9 @@
 #include "mainwindow.h"
+#include "preview.h"
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -48,6 +50,15 @@ int main(int argc, char **argv)
     timer.start();
     if (!window.openFile(args[2]))
         return 3;
+    auto *preview = window.findChild<Preview *>();
+    if (preview->isRendering()) {
+        QEventLoop pending;
+        QObject::connect(preview, &Preview::graphicsReady, &pending, &QEventLoop::quit);
+        QTimer::singleShot(15000, &pending, &QEventLoop::quit);
+        pending.exec();
+        if (preview->isRendering())
+            return 4;
+    }
     window.grab();
     const auto openMs = timer.elapsed();
     const auto startupMs = startup.elapsed();
