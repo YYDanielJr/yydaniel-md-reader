@@ -2,8 +2,14 @@
 #include "editor.h"
 #include "mainwindow.h"
 #include "preview.h"
+#include "preferences.h"
 
 #include <QFile>
+#include <QFontComboBox>
+#include <QInputMethodEvent>
+#include <QPainter>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
@@ -327,7 +333,7 @@ private slots:
         auto edit = window.findChild<Editor *>();
         auto view = window.findChild<Preview *>();
         QVERIFY(edit->isVisible() && view->isVisible());
-        QVERIFY(view->toPlainText().startsWith("墨页"));
+        QVERIFY(view->toPlainText().startsWith("YY Markdown阅读器"));
         QPointer<QTextDocument> initial = view->document();
         QTest::qWait(280);
         QVERIFY(initial);
@@ -420,6 +426,290 @@ private slots:
         window.setMode(MainWindow::Source);
         edit->undo();
         QCOMPARE(edit->source(), "one");
+    }
+
+    void customAppearance()
+    {
+        QSettings settings;
+        settings.setValue("theme", 1);
+        const auto defaults = Appearance::read(settings);
+        QCOMPARE(defaults.bodySize, 17);
+        QCOMPARE(defaults.sourceSize, 16);
+        QCOMPARE(Colors(false, defaults).accent, QColor("#0067b8"));
+        Appearance custom;
+        custom.sourceFamily = "Courier New";
+        custom.bodyFamily = "Microsoft YaHei UI";
+        custom.sourceSize = 19;
+        custom.bodySize = 21;
+        custom.lineHeight = 155;
+        custom.pageWidth = 720;
+        custom.lineNumbers = false;
+        custom.accent = QColor("#9550b8");
+        custom.opacity = 24;
+        auto path = temp.filePath("测试背景.png");
+        QImage image(2200, 1400, QImage::Format_RGB32);
+        QPainter painter(&image);
+        QLinearGradient gradient(0, 0, 2200, 1400);
+        gradient.setColorAt(0, QColor("#91a9e6"));
+        gradient.setColorAt(1, QColor("#ecacb5"));
+        painter.fillRect(image.rect(), gradient);
+        painter.end();
+        QVERIFY(image.save(path));
+        QVERIFY(custom.loadImage(path));
+        QVERIFY(custom.image.width() <= 1920);
+        QVERIFY(!custom.loadImage(temp.filePath("missing.png")));
+        QCOMPARE(custom.background, path);
+        custom.write(settings);
+        auto loaded = Appearance::read(settings);
+        QCOMPARE(loaded.accent, custom.accent);
+        QCOMPARE(loaded.lineHeight, custom.lineHeight);
+        QCOMPARE(loaded.pageWidth, custom.pageWidth);
+        QCOMPARE(loaded.background, path);
+        QVERIFY(!loaded.lineNumbers);
+        QVERIFY(!loaded.image.isNull());
+        MainWindow window;
+        window.show();
+        window.start();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto edit = window.findChild<Editor *>();
+        auto view = window.findChild<Preview *>();
+        QCOMPARE(edit->font().pixelSize(), 19);
+        QCOMPARE(view->document()->defaultFont().pixelSize(), 21);
+        QCOMPARE(view->document()->defaultFont().family(), custom.bodyFamily);
+        QCOMPARE(view->document()->begin().next().blockFormat().lineHeight(), 155.);
+        capture(window, "custom");
+        auto pixel = view->viewport()->grab().toImage().pixelColor(5, 5);
+        QVERIFY2(pixel.red() < 255 && pixel.green() < 255, qPrintable(pixel.name()));
+        edit->moveCursor(QTextCursor::End);
+        edit->insertPlainText("Test");
+        const auto text = edit->source();
+        QTimer::singleShot(80, this, [&] {
+            auto dialog = static_cast<Preferences *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            capture(*dialog, "preferences");
+            dialog->findChild<QSpinBox *>("bodySize")->setValue(29);
+            dialog->reject();
+        });
+        QTest::keyClick(edit, Qt::Key_Comma, Qt::ControlModifier);
+        QCOMPARE(Appearance::read(settings).bodySize, 21);
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        QTimer::singleShot(80, this, [&] {
+            auto dialog = static_cast<Preferences *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            for (auto b : dialog->findChildren<QPushButton *>())
+                if (b->text() == "恢复默认")
+                    b->click();
+            dialog->accept();
+        });
+        QTest::keyClick(edit, Qt::Key_Comma, Qt::ControlModifier);
+        QCOMPARE(view->document()->defaultFont().pixelSize(), 17);
+        QCOMPARE(edit->font().pixelSize(), 16);
+        QVERIFY(Appearance::read(settings).image.isNull());
+        QCOMPARE(edit->source(), text);
+        QVERIFY(window.isWindowModified());
+        edit->undo();
+        QVERIFY(!window.isWindowModified());
+        Preferences dark(Colors(true), nullptr);
+        dark.show();
+        capture(dark, "preferences-dark");
+    }
+
+    void visualEditing()
+    {
+        const auto path = temp.filePath("visual.md");
+        const QByteArray original = "# Heading\n\nRepeat\n\nRepeat\n\nSome **bold** [text](https://example.com)\n\n"
+                                    "- [ ] task\n\n| A | B |\n|---|---|\n| one | two |\n\n"
+                                    "Before $x^2$ after.\n\n```mermaid\ngraph LR; A-->B\n```\n";
+        write(path, original);
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        window.setMode(MainWindow::Read);
+        QVERIFY(window.openFile(path));
+        auto edit = window.findChild<Editor *>();
+        auto view = window.findChild<Preview *>();
+        QTest::keyClick(view, Qt::Key_4, Qt::ControlModifier);
+        QTRY_VERIFY(!view->isReadOnly() && !edit->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!view->isRendering(), 8000);
+        QCOMPARE(edit->source().toUtf8(), original);
+        QVERIFY(!window.isWindowModified());
+        const auto select = [view](QString text, int occurrence = 1) {
+            QTextCursor cursor(view->document());
+            for (int i = 0; i < occurrence; ++i)
+                cursor = view->document()->find(text, cursor);
+            QVERIFY2(!cursor.isNull(), qPrintable(text));
+            view->setTextCursor(cursor);
+        };
+        select("Heading");
+        QInputMethodEvent commit;
+        commit.setCommitString("随笔");
+        QApplication::sendEvent(view, &commit);
+        QVERIFY2(edit->source().startsWith("# 随笔\n"), qPrintable(edit->source()));
+        select("Repeat", 2);
+        QTest::keyClicks(view, "Changed");
+        QVERIFY(edit->source().contains("Repeat\n\nChanged"));
+        select("bold");
+        QTest::keyClicks(view, "strong");
+        QVERIFY(edit->source().contains("Some **strong** [text]"));
+        select("text");
+        view->insertPlainText("链接");
+        QVERIFY(edit->source().contains("[链接](https://example.com)"));
+        select("task");
+        QTest::keyClicks(view, "done");
+        QVERIFY(edit->source().contains("- [ ] done"));
+        select("after");
+        view->insertPlainText("之后");
+        QVERIFY(edit->source().contains("Before $x^2$ 之后."));
+        auto expected = edit->source();
+        select("two");
+        view->insertPlainText("hidden");
+        QTRY_VERIFY(view->toPlainText().contains("two"));
+        QCOMPARE(edit->source(), expected);
+        select("Changed");
+        QTest::keyClick(view, Qt::Key_B, Qt::ControlModifier);
+        QTRY_VERIFY(edit->source().contains("**Changed**"));
+        QCOMPARE(view->textCursor().selectedText(), "Changed");
+        capture(window, "visual");
+        QTest::keyClick(view, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(edit->source(), expected);
+        QTest::keyClick(view, Qt::Key_Y, Qt::ControlModifier);
+        QTRY_VERIFY(edit->source().contains("**Changed**"));
+        QTest::keyClick(view, Qt::Key_S, Qt::ControlModifier);
+        expected.replace("Changed", "**Changed**");
+        QTRY_COMPARE(contents(path), expected.toUtf8());
+        QVERIFY(!window.isWindowModified());
+        window.setMode(MainWindow::Read);
+        QVERIFY(view->isReadOnly());
+        window.setMode(MainWindow::Source);
+        edit->undo();
+        QVERIFY(edit->source().contains("Repeat\n\nChanged"));
+    }
+
+    void visualExpressions()
+    {
+        const auto path = temp.filePath("visual-formulas.md");
+        write(path, "First $x$ second $x$\n\n~~~mermaid\n  graph LR; A-->B\n~~~\n");
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        view->setTextCursor(view->document()->find("First"));
+        view->insertPlainText("Start here");
+        QTRY_VERIFY_WITH_TIMEOUT(!view->isRendering() && view->toPlainText().count(QChar::ObjectReplacementCharacter) == 3, 8000);
+        const auto change = [&](int index, const QString &text, bool accept) {
+            QTextCursor cursor(view->document());
+            for (int i = 0; i <= index; ++i)
+                cursor = view->document()->find(QString(QChar::ObjectReplacementCharacter), cursor);
+            QVERIFY(!cursor.isNull());
+            cursor.setPosition(cursor.selectionStart());
+            const auto position = view->cursorRect(cursor).center() + QPoint(2, 0);
+            bool opened = false;
+            QObject context;
+            QTimer::singleShot(40, &context, [&] {
+                auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                opened = true;
+                auto input = dialog->findChild<QPlainTextEdit *>();
+                input->setPlainText(text);
+                accept ? dialog->accept() : dialog->reject();
+            });
+            QTest::mouseDClick(view->viewport(), Qt::LeftButton, {}, position);
+            QVERIFY(opened);
+            QTRY_VERIFY_WITH_TIMEOUT(!view->isRendering(), 5000);
+        };
+        change(1, "y^2", true);
+        QVERIFY(edit->source().startsWith("Start here $x$ second $y^2$"));
+        change(2, "graph LR; B-->C", true);
+        QVERIFY(edit->source().endsWith("~~~mermaid\n  graph LR; B-->C\n~~~\n"));
+        auto before = edit->source();
+        change(0, "cancel", false);
+        QCOMPARE(edit->source(), before);
+        edit->undo();
+        QVERIFY(edit->source().endsWith("~~~mermaid\n  graph LR; A-->B\n~~~\n"));
+    }
+
+    void visualInput()
+    {
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        auto edit = window.findChild<Editor *>();
+        auto view = window.findChild<Preview *>();
+        QInputMethodEvent first;
+        first.setCommitString("你好");
+        QApplication::sendEvent(view, &first);
+        QCOMPARE(edit->source(), "你好");
+        QInputMethodEvent preedit("shi", {});
+        QApplication::sendEvent(view, &preedit);
+        QTest::qWait(270);
+        QCOMPARE(edit->source(), "你好");
+        QInputMethodEvent second;
+        second.setCommitString("世界");
+        QApplication::sendEvent(view, &second);
+        QCOMPARE(edit->source(), "你好世界");
+        QTest::keyClick(view, Qt::Key_Return);
+        view->insertPlainText("**One**\n\nTwo");
+        QTRY_COMPARE(view->toPlainText(), "你好世界\nOne\nTwo");
+        QCOMPARE(edit->source(), "你好世界\n\n**One**\n\nTwo");
+    }
+
+    void visualNewDocument()
+    {
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto edit = window.findChild<Editor *>();
+        auto view = window.findChild<Preview *>();
+        window.setMode(MainWindow::Visual);
+        QTest::keyClicks(view, "# Title");
+        QTRY_COMPARE(view->toPlainText(), "Title");
+        QCOMPARE(edit->source(), "# Title");
+        QTest::keyClick(view, Qt::Key_Return);
+        QTest::keyClicks(view, "Body");
+        QTest::qWait(300);
+        QTest::keyClicks(view, " content");
+        QCOMPARE(edit->source(), "# Title\n\nBody content");
+        QTest::keyClick(view, Qt::Key_Return);
+        QTest::keyClicks(view, "- list");
+        QTest::keyClick(view, Qt::Key_Return);
+        QTest::keyClicks(view, "again");
+        QCOMPARE(edit->source(), "# Title\n\nBody content\n\n- list\n- again");
+        window.setMode(MainWindow::Split);
+        QCOMPARE(view->toPlainText(), "Title\nBody content\nlist\nagain");
+    }
+
+    void visualParagraphs()
+    {
+        const auto path = temp.filePath("wrapped.md");
+        write(path, "alpha\nbeta\n\nalpha beta\ngamma\n\n## End\n\n```txt\nline 1\nline 2\n```");
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        const auto first = view->document()->find("beta");
+        QVERIFY(!first.isNull());
+        view->setTextCursor(first);
+        view->insertPlainText("B");
+        QVERIFY2(edit->source().startsWith("alpha\nB\n\nalpha beta\ngamma"), qPrintable(view->toPlainText()));
+        view->setTextCursor(view->document()->find("gamma"));
+        view->insertPlainText("C");
+        QVERIFY(edit->source().startsWith("alpha\nB\n\nalpha beta\nC"));
+        view->setTextCursor(view->document()->find("line 2"));
+        view->insertPlainText("line two");
+        QVERIFY(edit->source().endsWith("line 1\nline two\n```"));
+        view->setTextCursor(view->document()->find("End"));
+        QTest::keyClicks(view, "End #2 ");
+        QTest::qWait(350);
+        QTest::keyClicks(view, "after");
+        QVERIFY2(edit->source().contains("## End #2 after\n"), qPrintable(edit->source()));
     }
 
     void saveAndCancel()

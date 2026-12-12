@@ -1,15 +1,16 @@
-# 墨页维护指南
+# YY Markdown阅读器维护指南
 
 ## 项目结构
 
 - `src/main.cpp` 负责进程初始化、本地化和命令行文件打开。
-- `src/mainwindow.*` 负责三种模式、文件操作、快捷键、查找、大纲、同步滚动和延迟刷新。
+- `src/mainwindow.*` 负责四种模式、文件操作、快捷键、查找、大纲、同步滚动和延迟刷新。
 - `src/editor.*` 实现源码编辑、行号、按块高亮、Markdown 标记操作和按需载入。
 - `src/preview.*` 负责 Qt 原生 Markdown 排版、文档生命周期、链接和图片处理。
+- `src/liveedit.*` 将即时编辑中的文本变化定位到原始源码块，管理输入法、段落、光标和保护区。只在即时编辑模式创建映射。保留视图编号 0 到 3 的含义。
 - `src/expressions.*` 在 Markdown 解析前识别数学公式、Mermaid 和受保护的代码区。`src/graphics.*` 在后台调用动态库，使用 Qt SVG 绘制图形，管理缓存和过期任务。
 - `native/` 是 Rust 原生模块。`src/lib.rs` 用 C 接口封装 RaTeX 和 mermaid-rs-renderer。依赖固定在 `Cargo.lock`。`docs/graphics.md` 同时用于内置示例和回归测试。
 - `src/documentfile.*` 处理 UTF-8、换行、外部修改检测和原子保存。
-- `src/appearance.*` 维护 Fluent 风格的颜色、字体和矢量图标。`assets/` 保存 Windows 图标、版本资源和内置示例。
+- `src/appearance.*` 维护颜色、字体、矢量图标和持久化外观设置。`src/preferences.*` 提供个性化面板。预览调整时使用临时副本，确认后保存。背景图应限制解码尺寸并在两栏间共享。`assets/` 保存 Windows 图标、版本资源和内置示例。
 - `tests/test_inkpage.cpp` 使用 Qt Test。`tools/` 放置打包脚本和 Windows 资源测量工具。
 
 ## 修改原则
@@ -21,12 +22,13 @@
 5. 界面用简短、直接的简体中文。图标按钮应有提示和可访问名称。检查亮色、暗色、窄窗口、系统缩放和中文长文件名。
 6. 遵循现有四空格缩进、类型命名和 Qt 父子所有权约定。保留跨平台路径处理，把 Windows 特有逻辑放在相应条件中。
 7. 原生模块通过绝对路径按需加载。只在工作线程做图形排版，在主线程修改预览文档。保留单线程、体积预算、任务取消、失败回退和本地资源限制。避免在 C 接口两侧混用内存分配器。
+8. 即时编辑只写入定位可靠的字面文本区间，跨格式、表格和不明确的映射需要保护。图形更新、输入法预编辑和排版变化不得触发源码写回。注意区分相同内容的不同位置。新增语法要覆盖保存和撤销。
 
 ## 验证和交付
 
 - 依照 README 配置与 Qt 套件匹配的 C++ 工具链，执行 `cmake --build build --parallel` 和 `ctest --test-dir build --output-on-failure`。测试只使用临时目录和独立设置。
 - 原生模块使用 Rust 2024 和 Cargo，构建与打包使用同一个 `CARGO_HOME`。修改 Rust 代码后运行 `cargo fmt --manifest-path native/Cargo.toml --check`。更新依赖时检查锁文件、字体许可和打包清单。
 - 文件格式、保存、视图切换、快捷键和渲染行为的改动应补充回归测试。改布局时设置 `INKPAGE_SNAPSHOTS` 输出截图并检查。更新示例或主要布局后同步 `docs/split.png`。
-- 涉及大文档或资源占用时，按 README 在相同缩放、构建类型和样本下分别运行三个模式的 `inkpage_probe`。说明测试环境和测量口径。
+- 涉及大文档或资源占用时，按 README 在相同缩放、构建类型和样本下分别运行四种模式的 `inkpage_probe`。说明测试环境和测量口径。
 - 发布 Windows 包时在独立输出目录运行 `tools/package.ps1`。检查压缩包内的依赖、中文翻译和启动情况。禁止把本机 SDK 路径、构建目录、发布包或用户设置提交到 Git。
 - 功能、快捷键、限制、依赖或构建步骤变化时同步 README。任务结束前检查 `git diff --check` 和 `git status --short`，保留用户已有的改动。

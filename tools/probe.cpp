@@ -27,10 +27,10 @@ int main(int argc, char **argv)
     configurePlatform();
     QApplication app(argc, argv);
     const auto args = app.arguments();
-    const QStringList modes = {"source", "split", "read"};
+    const QStringList modes = {"source", "split", "read", "visual"};
     if (args.size() != 3 || !modes.contains(args[1]) || !QFileInfo(args[2]).isFile()
         || QFileInfo(args[2]).size() > 4 * 1024 * 1024) {
-        QTextStream(stderr) << "Usage: inkpage_probe source|split|read document.md (UTF-8, up to 4 MiB)\n";
+        QTextStream(stderr) << "Usage: inkpage_probe source|split|read|visual document.md (UTF-8, up to 4 MiB)\n";
         return 1;
     }
     QTemporaryDir config;

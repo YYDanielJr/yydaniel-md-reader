@@ -11,9 +11,19 @@ int main(int argc, char **argv)
     configurePlatform();
     QApplication app(argc, argv);
     app.setOrganizationName("YYDaniel");
-    app.setApplicationName("InkPage");
-    app.setApplicationDisplayName(QStringLiteral("墨页"));
+    app.setApplicationName("YY Markdown Reader");
+    app.setApplicationDisplayName(QStringLiteral("YY Markdown阅读器"));
     app.setWindowIcon(appIcon());
+
+    QSettings settings;
+    if (!settings.contains("importedSettings")) {
+        QSettings previous("YYDaniel", "InkPage");
+        for (const auto &key : previous.allKeys()) {
+            if (!settings.contains(key))
+                settings.setValue(key, previous.value(key));
+        }
+        settings.setValue("importedSettings", true);
+    }
 
     QTranslator translator;
     for (const auto &path : {QCoreApplication::applicationDirPath() + "/translations",

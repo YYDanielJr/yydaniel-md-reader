@@ -1,8 +1,10 @@
 #include "appearance.h"
 
 #include <QFontDatabase>
+#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSettings>
 
 void configurePlatform()
 {
@@ -13,7 +15,104 @@ void configurePlatform()
 #endif
 }
 
-Colors::Colors(bool dark)
+Appearance Appearance::read(const QSettings &settings)
+{
+    Appearance look;
+    const auto number = [&](QString key, int fallback, int low, int high) {
+        bool ok = false;
+        int value = settings.value("appearance/" + key).toInt(&ok);
+        return ok ? qBound(low, value, high) : fallback;
+    };
+    look.sourceFamily = settings.value("appearance/sourceFamily").toString();
+    look.bodyFamily = settings.value("appearance/bodyFamily").toString();
+    look.sourceSize = number("sourceSize", look.sourceSize, 11, 36);
+    look.bodySize = number("bodySize", look.bodySize, 11, 36);
+    look.lineHeight = number("lineHeight", look.lineHeight, 100, 220);
+    look.pageWidth = number("pageWidth", look.pageWidth, 480, 2000);
+    look.lineNumbers = settings.value("appearance/lineNumbers", true).toBool();
+    look.accent = QColor(settings.value("appearance/accent").toString());
+    look.opacity = number("opacity", look.opacity, 0, 80);
+    look.placement = number("placement", look.placement, 0, 2);
+    look.loadImage(settings.value("appearance/background").toString());
+    return look;
+}
+
+void Appearance::write(QSettings &settings) const
+{
+    settings.beginGroup("appearance");
+    settings.setValue("sourceFamily", sourceFamily);
+    settings.setValue("bodyFamily", bodyFamily);
+    settings.setValue("sourceSize", sourceSize);
+    settings.setValue("bodySize", bodySize);
+    settings.setValue("lineHeight", lineHeight);
+    settings.setValue("pageWidth", pageWidth);
+    settings.setValue("lineNumbers", lineNumbers);
+    settings.setValue("accent", accent.isValid() ? accent.name() : QString());
+    settings.setValue("background", background);
+    settings.setValue("opacity", opacity);
+    settings.setValue("placement", placement);
+    settings.endGroup();
+}
+
+bool Appearance::loadImage(const QString &path)
+{
+    if (path.isEmpty()) {
+        image = {};
+        background.clear();
+        return true;
+    }
+    QImageReader reader(path);
+    const QSize size = reader.size();
+    if (size.isEmpty() || qint64(size.width()) * size.height() > 32000000)
+        return false;
+    reader.setAutoTransform(true);
+    if (size.width() > 1920 || size.height() > 1920)
+        reader.setScaledSize(size.scaled(1920, 1920, Qt::KeepAspectRatio));
+    auto decoded = reader.read();
+    if (decoded.isNull() || decoded.sizeInBytes() > 16 * 1024 * 1024)
+        return false;
+    image = std::move(decoded);
+    background = path;
+    return true;
+}
+
+void Appearance::paintImage(QPainter &painter, const QRect &area) const
+{
+    if (image.isNull() || !opacity || area.isEmpty())
+        return;
+    painter.save();
+    painter.setClipRect(area, Qt::IntersectClip);
+    painter.setOpacity(opacity / 100.);
+    if (placement == 2) {
+        painter.fillRect(area, QBrush(image));
+    } else {
+        const auto size = image.size().scaled(area.size(), placement == 0
+            ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
+        QRect target(QPoint(), size);
+        target.moveCenter(area.center());
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(target, image);
+    }
+    painter.restore();
+}
+
+QFont Appearance::sourceFont(int pixels) const
+{
+    auto font = codeFont(pixels);
+    if (!sourceFamily.isEmpty())
+        font.setFamily(sourceFamily);
+    return font;
+}
+
+QFont Appearance::bodyFont(int pixels) const
+{
+    auto font = uiFont(pixels);
+    if (!bodyFamily.isEmpty())
+        font.setFamily(bodyFamily);
+    return font;
+}
+
+Colors::Colors(bool dark, const Appearance &appearance) : look(appearance)
 {
     canvas = dark ? "#202124" : "#f3f5f8";
     paper  = dark ? "#292b2f" : "#ffffff";
@@ -27,6 +126,17 @@ Colors::Colors(bool dark)
     code   = dark ? "#212327" : "#f4f6f9";
     violet = dark ? "#cfa6ff" : "#7742a5";
     green  = dark ? "#71d7c9" : "#08756e";
+    if (look.accent.isValid()) {
+        accent = look.accent;
+        // Keep accent text legible even for very pale or very dark choices.
+        auto mix = [](QColor a, QColor b, int weight) {
+            auto channel = [weight](int x, int y) { return (x * (100 - weight) + y * weight) / 100; };
+            return QColor(channel(a.red(), b.red()), channel(a.green(), b.green()), channel(a.blue(), b.blue()));
+        };
+        while (qAbs(qGray(accent.rgb()) - qGray(paper.rgb())) < 116)
+            accent = mix(accent, text, 12);
+        tint = mix(paper, accent, dark ? 18 : 10);
+    }
 }
 
 QPalette Colors::palette() const
@@ -38,8 +148,9 @@ QPalette Colors::palette() const
     p.setColor(QPalette::Button, paper);
     p.setColor(QPalette::ToolTipBase, paper);
     p.setColor(QPalette::PlaceholderText, subtle);
-    p.setColor(QPalette::Highlight, QColor("#0067b8"));
-    p.setColor(QPalette::HighlightedText, Qt::white);
+    p.setColor(QPalette::Highlight, look.accent.isValid() ? accent : QColor("#0067b8"));
+    p.setColor(QPalette::HighlightedText, look.accent.isValid() && qGray(accent.rgb()) > 150
+               ? Qt::black : Qt::white);
     p.setColor(QPalette::Link, accent);
     p.setColor(QPalette::LinkVisited, violet);
     for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText}) {
@@ -180,6 +291,9 @@ QIcon glyph(Glyph symbol, const QColor &color)
         line(14, 4, 10, 20); break;
     case Glyph::Split:
         box(2, 4, 20, 16); line(12, 4, 12, 20); break;
+    case Glyph::Pencil:
+        path({{3, 21}, {4, 16}, {17, 3}, {21, 7}, {8, 20}, {3, 21}});
+        line(14, 6, 18, 10); break;
     case Glyph::Preview:
         curve.moveTo(1, 12); curve.cubicTo(7, 2, 17, 2, 23, 12);
         curve.cubicTo(17, 22, 7, 22, 1, 12); p.drawPath(curve);

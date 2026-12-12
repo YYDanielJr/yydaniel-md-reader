@@ -5,6 +5,7 @@
 #include <optional>
 
 class QSyntaxHighlighter;
+int fenceState(QStringView line, int state);
 
 struct Heading {
     int position;

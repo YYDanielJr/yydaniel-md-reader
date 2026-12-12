@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(InkPage VERSION 0.2.0 LANGUAGES CXX)
+project(YYMarkdownReader VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,16 +31,18 @@ add_custom_command(OUTPUT "${render_module}"
     DEPENDS native/Cargo.toml native/Cargo.lock native/src/lib.rs
     VERBATIM)
 add_custom_target(inkpage_native
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${render_module}" "$<TARGET_FILE_DIR:InkPage>"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${render_module}" "$<TARGET_FILE_DIR:YYMarkdownReader>"
     DEPENDS "${render_module}" VERBATIM)
 
 add_library(inkpage_ui STATIC
     src/documentfile.cpp src/documentfile.h
     src/appearance.cpp src/appearance.h
+    src/preferences.cpp src/preferences.h
     src/editor.cpp src/editor.h
     src/expressions.cpp src/expressions.h
     src/graphics.cpp src/graphics.h
     src/preview.cpp src/preview.h
+    src/liveedit.cpp src/liveedit.h
     src/mainwindow.cpp src/mainwindow.h
 )
 target_include_directories(inkpage_ui PUBLIC src)
@@ -50,20 +52,20 @@ target_compile_definitions(inkpage_ui PRIVATE INKPAGE_VERSION="${PROJECT_VERSION
 qt_add_resources(inkpage_ui guide PREFIX "/" BASE assets FILES assets/example.md)
 qt_add_resources(inkpage_ui examples PREFIX "/" BASE docs FILES docs/graphics.md)
 
-qt_add_executable(InkPage WIN32 MACOSX_BUNDLE src/main.cpp)
-target_link_libraries(InkPage PRIVATE inkpage_ui)
-add_dependencies(InkPage inkpage_native)
+qt_add_executable(YYMarkdownReader WIN32 MACOSX_BUNDLE src/main.cpp)
+target_link_libraries(YYMarkdownReader PRIVATE inkpage_ui)
+add_dependencies(YYMarkdownReader inkpage_native)
 if(WIN32)
     enable_language(RC)
-    configure_file(assets/InkPage.rc.in InkPage.rc @ONLY)
-    target_sources(InkPage PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/InkPage.rc")
+    configure_file(assets/InkPage.rc.in YYMarkdownReader.rc @ONLY)
+    target_sources(YYMarkdownReader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/YYMarkdownReader.rc")
 endif()
-set_target_properties(InkPage PROPERTIES
-    MACOSX_BUNDLE_BUNDLE_NAME InkPage
+set_target_properties(YYMarkdownReader PROPERTIES
+    MACOSX_BUNDLE_BUNDLE_NAME "YY Markdown Reader"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.yydaniel.inkpage"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
 )
-install(TARGETS InkPage BUNDLE DESTINATION . RUNTIME DESTINATION .)
+install(TARGETS YYMarkdownReader BUNDLE DESTINATION . RUNTIME DESTINATION .)
 if(NOT APPLE)
     install(FILES "${render_module}" DESTINATION .)
 endif()

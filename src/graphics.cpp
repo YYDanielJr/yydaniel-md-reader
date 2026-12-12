@@ -106,6 +106,7 @@ struct Job {
 struct Placement {
     int position;
     int job;
+    int expression;
     QString fallback;
 };
 
@@ -142,6 +143,7 @@ void install(QTextDocument *doc, const Batch &batch, bool finished)
         doc->addResource(QTextDocument::ImageResource, url, picture.image);
         QTextCharFormat image;
         image.setObjectType(graphicType);
+        image.setProperty(Graphics::ExpressionIndex, it->expression);
         image.setProperty(QTextFormat::ImageName, url.toString());
         image.setProperty(QTextFormat::ImageWidth, picture.logicalSize.width() * batch.zoom / 100.);
         image.setProperty(QTextFormat::ImageHeight, picture.logicalSize.height() * batch.zoom / 100.);
@@ -236,7 +238,7 @@ void Graphics::insert(QTextDocument *doc, const ParsedMarkdown &parsed, bool dar
                 batch.jobs.append(std::move(job));
                 missing |= !hit;
             }
-            batch.positions.append({block.position() + offset, indices.value(key), expr.fallback});
+            batch.positions.append({block.position() + offset, indices.value(key), id, expr.fallback});
         }
     }
     install(doc, batch, !missing);
@@ -262,7 +264,9 @@ void Graphics::insert(QTextDocument *doc, const ParsedMarkdown &parsed, bool dar
                 const int cost = job.graphic.image.sizeInBytes() + 2 * job.key.size() + 128;
                 cache.insert(job.key, new Graphic(job.graphic), cost);
             }
+            applying = true;
             install(document, batch, true);
+            applying = false;
             emit ready();
         }, Qt::QueuedConnection);
     });

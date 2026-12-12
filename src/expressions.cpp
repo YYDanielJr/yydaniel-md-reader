@@ -109,7 +109,8 @@ ParsedMarkdown extractExpressions(const QString &source)
         result.markdown += QChar(char16_t(result.marker + result.expressions.size()));
         if (kind != ExpressionKind::Inline)
             result.markdown += "\n\n";
-        result.expressions.append({kind, body.toString(), fallback.toString()});
+        result.expressions.append({kind, body.toString(), fallback.toString(), int(start), int(end),
+                                   int(body.data() - text.data())});
         copied = end;
     };
 

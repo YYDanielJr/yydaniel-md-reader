@@ -8,6 +8,7 @@
 #include <QTimer>
 
 class Editor;
+class LiveEdit;
 class Preview;
 class QButtonGroup;
 class QHBoxLayout;
@@ -21,7 +22,7 @@ class QToolButton;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
-    enum Mode { Source, Split, Read };
+    enum Mode { Source, Split, Read, Visual };
     explicit MainWindow(QWidget *parent = nullptr);
     void start();
     bool openFile(const QString &path);
@@ -37,6 +38,9 @@ private:
     void buildWindow();
     void buildCommands(QHBoxLayout *row);
     void buildFormatBar(QHBoxLayout *row);
+    void formatText(const std::function<void()> &operation);
+    void history(bool redo);
+    void editExpression(int index, const QString &body);
     void buildSearch(QHBoxLayout *row);
     void buildStatus(QHBoxLayout *row);
     void applyAppearance();
@@ -70,11 +74,13 @@ private:
 
     Editor *editor;
     Preview *preview;
+    LiveEdit *live;
     QSplitter *splitter;
     QWidget *formatBar = nullptr, *findBar, *outline;
     QButtonGroup *modes;
     QToolButton *sync, *outlineButton, *undoButton, *redoButton, *zoomButton;
     QLabel *positionLabel, *formatLabel, *nameLabel, *hint, *empty;
+    QLabel *editHint;
     QLineEdit *query;
     QListWidget *headings;
     QMenu *recent;

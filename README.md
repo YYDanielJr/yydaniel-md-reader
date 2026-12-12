@@ -1,28 +1,47 @@
-# 墨页 InkPage
+# YY Markdown Reader
 
-墨页是一款用 C++20 和 Qt 6 Widgets 编写的桌面 Markdown 阅读与编辑器。渲染使用 Qt 自带的文本排版引擎，单进程运行，无需 WebView、Chromium 或 JavaScript 运行时。
+YY Markdown阅读器是一款用 C++20 和 Qt 6 Widgets 编写的桌面 Markdown 阅读与编辑器。渲染使用 Qt 自带的文本排版引擎，单进程运行，无需 WebView、Chromium 或 JavaScript 运行时。
 
-![墨页的浅色并排视图](docs/split.png)
+![YY Markdown阅读器的浅色并排视图](docs/split.png)
 
 ## 开始使用
 
-Windows 用户解压 `InkPage-win64.zip`，在解压后的目录运行 `InkPage.exe`。请保留同目录的 DLL、插件和翻译文件。首次空启动显示一份可编辑的示例，再次查看可选择右上角的“更多”菜单。
+Windows 用户解压 `YYMarkdownReader-win64.zip`，在解压后的目录运行 `YYMarkdownReader.exe`。请保留同目录的 DLL、插件和翻译文件。首次空启动显示一份可编辑的示例，再次查看可选择右上角的“更多”菜单。
 
-- 把文件拖进窗口，或用“文件”菜单打开。命令行支持 `InkPage.exe "D:\笔记\计划.md"`。
-- 点击顶部的“源码”“并排”“预览”切换视图。并排时可拖动中线调整宽度，右侧的同步开关控制两栏按滚动进度联动。
+- 把文件拖进窗口，或用“文件”菜单打开。命令行支持 `YYMarkdownReader.exe "D:\笔记\计划.md"`。
+- 点击顶部的“源码”“并排”“预览”“即时编辑”切换视图。并排时可拖动中线调整宽度，右侧的同步开关控制两栏按滚动进度联动。
 - 用左上角的大纲跳转到以 `#` 开头的标题。源码支持行号、语法高亮、列表续写和常用格式。选中文本后点击工具栏即可插入标记。
-- 查找在源码和并排模式下搜索原文，在预览模式下搜索渲染文本。回车定位下一处，Shift+回车定位上一处。
+- 查找在源码和并排模式下搜索原文，在预览和即时编辑模式下搜索渲染文本。回车定位下一处，Shift+回车定位上一处。
 - 选择“外观”切换浅色、深色或跟随系统。窗口大小、视图、分栏比例、缩放、外观和最近 10 个文件路径由 `QSettings` 保存在本机，最近文件可从菜单清空。
 
 | 操作 | Windows 快捷键 |
 | --- | --- |
-| 源码、并排、预览 | Ctrl+1、Ctrl+2、Ctrl+3 |
+| 源码、并排、预览、即时编辑 | Ctrl+1、Ctrl+2、Ctrl+3、Ctrl+4 |
+| 个性化 | Ctrl+, |
+| 撤销、重做 | Ctrl+Z、Ctrl+Y |
 | 新建、打开、保存、另存为 | Ctrl+N、Ctrl+O、Ctrl+S、Ctrl+Shift+S |
 | 查找、下一处、上一处、关闭查找 | Ctrl+F、F3、Shift+F3、Esc |
 | 显示或隐藏大纲 | Ctrl+Shift+O |
 | 加粗、斜体、删除线 | Ctrl+B、Ctrl+I、Ctrl+Shift+X |
 | 行内代码、链接 | Ctrl+E、Ctrl+K |
 | 缩放、复位 | Ctrl+滚轮、Ctrl+0 |
+
+## 个性化
+
+打开右上角“外观 → 个性化”或按 `Ctrl+,`。上方的样例会预览字体、主题色和背景图。点击“确定”后应用到当前窗口并保存在本机。点击“取消”放弃本次调整。
+
+- 正文和源码可分别选择系统字体及 11 到 36 像素的基础字号。还可调整正文行高、阅读宽度和源码行号。状态栏的缩放独立生效。
+- 主题色可以选预设色或打开自定义颜色选择器，影响图标、链接、标题高亮和选区。明暗模式下会调整过亮或过暗的颜色以保持可读性。
+- 背景支持本地图片，可选填充、适应、平铺和不透明度。只保存文件路径。文件不可用时显示纯色背景。两栏共用一张解码后的图片，长边最多 1,920 像素。
+- “恢复默认”还原原有蓝色方案、字体、17 像素正文、16 像素源码、132% 行高、890 像素阅读宽度、行号和纯色背景，保留独立的明暗模式和缩放。首次启动新版会导入旧版 InkPage 的本机设置。
+
+## 即时编辑（试用）
+
+按 `Ctrl+4`，直接在排版后的标题、正文、引用、列表项和常见代码块中输入。选中一段文字可用工具栏或 `Ctrl+B` 等快捷键修改格式。在段尾按回车新建段落，在列表项末尾按回车续写。双击已渲染的公式或 Mermaid 图表可以修改内容，原来的分隔符和围栏会保留。
+
+即时编辑与源码共用保存、撤销和重做。普通文字修改只写回对应的源码片段，包含 Markdown 标记的输入会在停顿后重新排版。请用 `Ctrl+3` 进入只读预览。
+
+即时编辑只处理可以映射到连续源码的文本。表格、图片、链接地址、复杂嵌套、跨格式或跨段落的选区可能无法直接编辑。出现提示时请按 `Ctrl+1` 切换到源码。粘贴按纯文本处理。公式或图表解析失败后可在源码中修正。
 
 ## 文档支持
 
@@ -34,7 +53,7 @@ Windows 用户解压 `InkPage-win64.zip`，在解压后的目录运行 `InkPage.
 
 ## 数学公式与 Mermaid
 
-选择「更多 → 公式与图表示例」即可在应用里试用，也可打开 [示例文件](docs/graphics.md)。在并排或预览模式下自动排版，离线可用，无需安装 TeX、Node.js 或浏览器。
+选择「更多 → 公式与图表示例」即可在应用里试用，也可打开 [示例文件](docs/graphics.md)。在并排、预览和即时编辑模式下自动排版，离线可用，无需安装 TeX、Node.js 或浏览器。
 
 | 内容 | Markdown 写法 |
 | --- | --- |
@@ -68,7 +87,7 @@ cargo fetch --manifest-path native/Cargo.toml --locked
 $env:CARGO_NET_OFFLINE = "true"
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-.\build\InkPage.exe .\README.md
+.\build\YYMarkdownReader.exe .\README.md
 ```
 
 只构建应用可在配置时传入 `-DBUILD_TESTING=OFF`。测试以 Qt 的 offscreen 平台运行，使用独立的临时设置目录。需要截图时，在运行 CTest 前设置 `$env:INKPAGE_SNAPSHOTS = "$PWD\build\screens"`。
@@ -99,16 +118,17 @@ Windows 资源探针复用正式版窗口，使用临时设置和不显示到桌
 cmake --build build --target inkpage_probe
 $para = "## 标题 Markdown`n`n这里包含 **加粗**、普通文字和一段示例代码。`n`n- one`n- two`n`n"
 [System.IO.File]::WriteAllText("$PWD\build\sample.md", ($para * 1000))
-foreach ($mode in @("source", "split", "read")) {
+foreach ($mode in @("source", "split", "read", "visual")) {
     .\build\inkpage_probe.exe $mode .\build\sample.md
     .\build\inkpage_probe.exe $mode .\docs\graphics.md
 }
 ```
 
-下表是 0.2.0 在上述 Windows Release 环境、125% 缩放下的单次记录。普通文件有 97,000 字节，图文示例有 882 字节，含 5 个公式和 3 张图表。探针等待后台排版完成后再采样。6 次空闲采样均未观察到 CPU 时间增量，受系统计时精度限制。未与 Electron 应用做同机对照。
+下表是 0.3.0 在上述 Windows Release 环境、默认外观、125% 缩放下的单次记录。普通文件有 97,000 字节，图文示例有 882 字节，含 5 个公式和 3 张图表。探针等待后台排版完成后再采样。8 次空闲采样均未观察到 CPU 时间增量，受系统计时精度限制。结果未计入打开个性化面板、使用背景图或连续输入时的开销，未与 Electron 应用做同机对照。
 
 | 视图 | 普通文件私有提交量 | 普通文件工作集 | 图文示例私有提交量 | 图文示例工作集 |
 | --- | ---: | ---: | ---: | ---: |
-| 源码 | 21.16 MiB | 50.12 MiB | 17.02 MiB | 46.09 MiB |
-| 并排 | 34.03 MiB | 62.04 MiB | 36.80 MiB | 61.47 MiB |
-| 预览 | 28.58 MiB | 57.14 MiB | 35.60 MiB | 60.36 MiB |
+| 源码 | 21.52 MiB | 51.00 MiB | 17.35 MiB | 46.95 MiB |
+| 并排 | 34.18 MiB | 62.85 MiB | 36.75 MiB | 62.08 MiB |
+| 预览 | 29.60 MiB | 57.83 MiB | 36.72 MiB | 60.63 MiB |
+| 即时编辑 | 33.40 MiB | 62.21 MiB | 36.47 MiB | 60.84 MiB |

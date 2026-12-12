@@ -7,7 +7,6 @@
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 
-namespace {
 // Zero denotes prose. A signed length identifies an open backtick or tilde fence.
 int fenceState(QStringView line, int state)
 {
@@ -30,6 +29,7 @@ int fenceState(QStringView line, int state)
     return state;
 }
 
+namespace {
 const QRegularExpression heading(R"(^ {0,3}(#{1,6})[ \t]+(.+)$)");
 
 class Highlighter final : public QSyntaxHighlighter {
@@ -98,9 +98,9 @@ Editor::Editor(QWidget *parent) : QPlainTextEdit(parent), gutter(new QWidget(thi
 void Editor::setAppearance(const Colors &theme, int zoom)
 {
     colors = theme;
-    setFont(codeFont(qRound(16 * zoom / 100.0)));
+    setFont(theme.look.sourceFont(qRound(theme.look.sourceSize * zoom / 100.0)));
     setTabStopDistance(fontMetrics().horizontalAdvance(' ') * 4);
-    gutter->setFont(codeFont(qMax(11, font().pixelSize() - 2)));
+    gutter->setFont(codeFont(qMax(11, qMin(20, font().pixelSize() - 2))));
     static_cast<Highlighter *>(highlighter)->colors = theme;
     if (highlighter->document())
         highlighter->rehighlight();
@@ -273,7 +273,10 @@ void Editor::highlightLine()
     QTextEdit::ExtraSelection line;
     line.cursor = textCursor();
     line.cursor.clearSelection();
-    line.format.setBackground(colors.code);
+    auto fill = colors.code;
+    if (!colors.look.image.isNull())
+        fill.setAlpha(135);
+    line.format.setBackground(fill);
     line.format.setProperty(QTextFormat::FullWidthSelection, true);
     setExtraSelections({line});
     gutter->update();
@@ -282,7 +285,8 @@ void Editor::highlightLine()
 void Editor::resizeGutter()
 {
     const int digits = qMax(2, int(QString::number(blockCount()).size()));
-    const int width = 20 + gutter->fontMetrics().horizontalAdvance('0') * digits;
+    const int width = colors.look.lineNumbers ? 20 + gutter->fontMetrics().horizontalAdvance('0') * digits : 0;
+    gutter->setVisible(width > 0);
     if (viewportMargins().left() != width)
         setViewportMargins(width, 0, 0, 0);
     gutter->setGeometry(0, 0, width, height());

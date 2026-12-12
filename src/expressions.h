@@ -10,6 +10,7 @@ struct Expression {
     ExpressionKind kind;
     QString body;
     QString fallback;
+    int start = 0, end = 0, bodyStart = 0;
 };
 
 struct ParsedMarkdown {

@@ -1,10 +1,12 @@
 #include "preview.h"
+#include "liveedit.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QInputMethodEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QScrollBar>
@@ -82,7 +84,7 @@ void styleTable(QTextTable *table, const Colors &colors)
 
 void styleBlocks(QTextDocument *doc, const Colors &colors, int pixels)
 {
-    const auto fixed = codeFont(pixels - 1);
+    const auto fixed = colors.look.sourceFont(pixels - 1);
     QTextCursor cursor(doc);
     cursor.beginEditBlock();
     for (auto *frame : doc->rootFrame()->childFrames()) {
@@ -97,12 +99,12 @@ void styleBlocks(QTextDocument *doc, const Colors &colors, int pixels)
         const bool code = fmt.hasProperty(QTextFormat::BlockCodeFence)
             || fmt.hasProperty(QTextFormat::BlockCodeLanguage);
         const bool containsImage = block.text().contains(QChar::ObjectReplacementCharacter);
-        if (compact && !level && !code && !quote && !containsImage)
+        if (compact && colors.look.lineHeight == 132 && !level && !code && !quote && !containsImage)
             continue;
         cursor.setPosition(block.position());
         const bool list = block.textList();
         const bool inTable = cursor.currentTable();
-        fmt.setLineHeight(code || containsImage ? 100 : inTable ? 110 : level ? 118 : 132,
+        fmt.setLineHeight(code || containsImage ? 100 : inTable ? 110 : level ? 118 : colors.look.lineHeight,
                           QTextBlockFormat::ProportionalHeight);
         fmt.setTopMargin(block.position() == 0 || inTable ? 0 : level ? 20 : code ? 0 : list ? 2 : 9);
         fmt.setBottomMargin(inTable || code ? 0 : list ? 3 : 8);
@@ -177,6 +179,7 @@ Preview::Preview(QWidget *parent) : QTextBrowser(parent)
     setOpenLinks(false);
     setOpenExternalLinks(false);
     setAcceptDrops(false);
+    setAcceptRichText(false);
     setPlaceholderText(QStringLiteral("预览"));
     connect(&graphics, &Graphics::ready, this, &Preview::graphicsReady);
     connect(this, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
@@ -200,33 +203,55 @@ Preview::Preview(QWidget *parent) : QTextBrowser(parent)
     });
 }
 
-void Preview::render(const QString &source, const QString &directory, const Colors &theme, int zoom)
+void Preview::render(const QString &source, const QString &directory, const Colors &theme, int zoom,
+                     LiveEdit *live)
 {
-    const auto parsed = extractExpressions(source);
+    auto parsed = extractExpressions(source);
+    if (live)
+        live->prepare(parsed, source);
     graphics.cancel(parsed.expressions.isEmpty());
     colors = theme;
+    updateMargins();
     auto doc = new MarkdownDocument(directory, this);
     doc->setLayoutEnabled(false);
-    const int pixels = qRound(17 * zoom / 100.);
-    doc->setDefaultFont(uiFont(pixels));
+    const int pixels = qRound(colors.look.bodySize * zoom / 100.);
+    doc->setDefaultFont(colors.look.bodyFont(pixels));
     doc->setDocumentMargin(26);
     doc->setIndentWidth(26);
     const QTextDocument::MarkdownFeatures dialect = QTextDocument::MarkdownDialectGitHub;
     doc->setMarkdown(parsed.markdown, dialect | QTextDocument::MarkdownNoHTML);
+    if (live)
+        live->mapBlocks(doc, parsed);
     styleBlocks(doc, theme, pixels);
-    graphics.insert(doc, parsed, theme.paper.lightness() < 128, zoom);
+    graphics.insert(doc, parsed, theme.paper.lightness() < 128, qRound(zoom * colors.look.bodySize / 17.));
     doc->setModified(false);
     doc->setLayoutEnabled(true);
     replaceDocument(doc);
+    if (live)
+        live->attach();
 }
 
 void Preview::replaceDocument(QTextDocument *next)
 {
+    inPreedit = false;
     // QTextEdit owns its initial document, but not documents supplied by callers.
     QPointer<QTextDocument> old = document();
     setDocument(next);
     if (old && old->parent() == this)
         delete old;
+}
+
+void Preview::inputMethodEvent(QInputMethodEvent *event)
+{
+    const bool wasComposing = inPreedit;
+    inPreedit = !event->preeditString().isEmpty();
+    imeText = textCursor().block().text();
+    if (imeText.isNull())
+        imeText = QStringLiteral("");
+    QTextBrowser::inputMethodEvent(event);
+    imeText.clear();
+    if (wasComposing && !inPreedit)
+        emit compositionFinished();
 }
 
 void Preview::release()
@@ -252,11 +277,16 @@ void Preview::showHeading(int index)
     }
 }
 
-void Preview::resizeEvent(QResizeEvent *event)
+void Preview::updateMargins()
 {
-    const int side = qMax(0, (width() - 890) / 2);
+    const int side = qMax(0, (width() - colors.look.pageWidth) / 2);
     if (viewportMargins().left() != side)
         setViewportMargins(side, 0, side, 0);
+}
+
+void Preview::resizeEvent(QResizeEvent *event)
+{
+    updateMargins();
     QTextBrowser::resizeEvent(event);
 }
 

@@ -1,6 +1,8 @@
 #include "mainwindow.h"
 
 #include "editor.h"
+#include "liveedit.h"
+#include "preferences.h"
 #include "preview.h"
 
 #include <QActionGroup>
@@ -8,15 +10,19 @@
 #include <QButtonGroup>
 #include <QCloseEvent>
 #include <QDir>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QInputMethod>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPainter>
+#include <QPushButton>
 #include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
@@ -26,6 +32,20 @@
 #include <QToolButton>
 
 namespace {
+class PaperSplitter final : public QSplitter {
+public:
+    Appearance look;
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QSplitter::paintEvent(event);
+        if (!look.image.isNull()) {
+            QPainter painter(this);
+            look.paintImage(painter, rect());
+        }
+    }
+};
+
 const QString filters = QStringLiteral("Markdown (*.md *.markdown *.mdown *.mkd);;文本 (*.txt);;所有文件 (*)");
 
 QHBoxLayout *rowIn(QWidget *parent, int spacing = 2)
@@ -92,12 +112,38 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     resize(QSize(1160, 780).boundedTo(screen()->availableGeometry().size() * 0.92));
     restoreGeometry(settings.value("geometry").toByteArray());
     zoom = qBound(60, settings.value("zoom", 100).toInt(), 200);
+    colors.look = Appearance::read(settings);
     buildWindow();
     timer.setSingleShot(true);
     connect(&timer, &QTimer::timeout, this, &MainWindow::refresh);
     connect(editor->document(), &QTextDocument::contentsChange, this, [this](int, int removed, int added) {
+        if (live->mirroring()) {
+            outlineDirty = true;
+            if (dirty)
+                scheduleRefresh();
+            else if (!outline->isHidden())
+                timer.start(260);
+            updateStatus();
+            return;
+        }
         if (removed || added)
             scheduleRefresh();
+    });
+    connect(live, &LiveEdit::syntaxChanged, this, &MainWindow::scheduleRefresh);
+    connect(live, &LiveEdit::editExpression, this, &MainWindow::editExpression);
+    connect(preview, &Preview::compositionFinished, this, [this] {
+        if (dirty || (!outline->isHidden() && outlineDirty))
+            timer.start(160);
+    });
+    connect(live, &LiveEdit::rebuild, this, [this] {
+        dirty = true;
+        refresh();
+        preview->ensureCursorVisible();
+    });
+    connect(live, &LiveEdit::historyRequested, this, &MainWindow::history);
+    connect(live, &LiveEdit::protectedText, this, [this] {
+        editHint->setText("请在源码中修改此处  Ctrl+1");
+        QTimer::singleShot(3200, editHint, &QLabel::clear);
     });
     connect(editor, &Editor::cursorPositionChanged, this, &MainWindow::updateStatus);
     connect(editor, &Editor::modificationChanged, this, &MainWindow::updateTitle);
@@ -111,7 +157,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     for (auto *view : {editor->viewport(), preview->viewport()})
         view->installEventFilter(this);
     applyAppearance();
-    setMode(Mode(qBound(0, settings.value("mode", int(Split)).toInt(), 2)));
+    setMode(Mode(qBound(0, settings.value("mode", int(Split)).toInt(), int(Visual))));
     editor->document()->setModified(false);
     updateTitle();
 }
@@ -127,6 +173,7 @@ void MainWindow::buildWindow()
 
     editor = new Editor;
     preview = new Preview;
+    live = new LiveEdit(editor, preview);
     auto top = new QHBoxLayout;
     column->addLayout(top);
     buildCommands(top);
@@ -183,7 +230,7 @@ void MainWindow::buildWindow()
     ribbon->addWidget(rule);
     paper->addWidget(formatBar);
 
-    splitter = new QSplitter;
+    splitter = new PaperSplitter;
     splitter->setChildrenCollapsible(false);
     splitter->setHandleWidth(1);
     splitter->addWidget(editor);
@@ -255,7 +302,7 @@ void MainWindow::buildCommands(QHBoxLayout *row)
         b->setCheckable(true);
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setText(name);
-        b->setFixedSize(85, 30);
+        b->setFixedSize(id == Visual ? 106 : 80, 30);
         b->setIconSize(QSize(18, 18));
         const QKeySequence key("Ctrl+" + QString::number(id + 1));
         b->setShortcut(key);
@@ -265,6 +312,7 @@ void MainWindow::buildCommands(QHBoxLayout *row)
     modeButton(Source, Glyph::Source, "源码");
     modeButton(Split, Glyph::Split, "并排");
     modeButton(Read, Glyph::Preview, "预览");
+    modeButton(Visual, Glyph::Pencil, "即时编辑");
     connect(modes, &QButtonGroup::idClicked, this, [this](int id) { setMode(Mode(id)); });
     row->addWidget(segment);
 
@@ -290,13 +338,23 @@ void MainWindow::buildCommands(QHBoxLayout *row)
             applyAppearance();
         });
     }
+    themes->addSeparator();
+    auto customize = themes->addAction("个性化…", QKeySequence("Ctrl+,"), this, [this] {
+        Preferences dialog(colors, this);
+        if (dialog.exec() == QDialog::Accepted) {
+            colors.look = dialog.appearance();
+            colors.look.write(settings);
+            applyAppearance();
+        }
+    });
+    addAction(customize);
     auto more = button(right, Glyph::More, "更多");
     auto extra = new QMenu(more);
     menuButton(more, extra);
     extra->addAction("打开示例", this, [this] { newDocument(":/example.md"); });
     extra->addAction("公式与图表示例", this, [this] { newDocument(":/graphics.md"); });
-    extra->addAction("关于墨页", this, [this] {
-        QMessageBox::about(this, "关于墨页", "墨页  " INKPAGE_VERSION "\nMarkdown 阅读与编辑\n\nQt " QT_VERSION_STR);
+    extra->addAction("关于 YY Markdown阅读器", this, [this] {
+        QMessageBox::about(this, "关于 YY Markdown阅读器", "YY Markdown Reader  " INKPAGE_VERSION "\nYY Markdown阅读器\n\nQt " QT_VERSION_STR);
     });
 }
 
@@ -306,21 +364,21 @@ void MainWindow::buildFormatBar(QHBoxLayout *row)
     redoButton = button(row, Glyph::Redo, "重做  Ctrl+Y");
     undoButton->setEnabled(false);
     redoButton->setEnabled(false);
-    connect(undoButton, &QToolButton::clicked, editor, &Editor::undo);
-    connect(redoButton, &QToolButton::clicked, editor, &Editor::redo);
+    connect(undoButton, &QToolButton::clicked, this, [this] { history(false); });
+    connect(redoButton, &QToolButton::clicked, this, [this] { history(true); });
     separator(row);
     auto heading = button(row, Glyph::Heading, "标题");
     auto menu = new QMenu(heading);
     menuButton(heading, menu);
     for (int i = 0; i <= 6; ++i) {
         menu->addAction(i == 0 ? "正文" : QString("标题 %1").arg(i), this, [this, i] {
-            editor->prefixLines(i == 0 ? QString() : QString(i, '#') + ' ', true);
+            formatText([&] { editor->prefixLines(i == 0 ? QString() : QString(i, '#') + ' ', true); });
         });
     }
     const auto inlineButton = [&](Glyph icon, const QString &label, const QString &left,
                                   const QString &right, const QKeySequence &key) {
         connect(button(row, icon, label, key), &QToolButton::clicked, this,
-                [this, left, right, label] { editor->wrap(left, right, label); });
+                [this, left, right, label] { formatText([&] { editor->wrap(left, right, label); }); });
     };
     inlineButton(Glyph::Bold, "加粗", "**", "**", QKeySequence::Bold);
     inlineButton(Glyph::Italic, "斜体", "*", "*", QKeySequence::Italic);
@@ -329,7 +387,7 @@ void MainWindow::buildFormatBar(QHBoxLayout *row)
     separator(row);
     const auto prefixButton = [&](Glyph icon, const QString &label, const QString &prefix) {
         connect(button(row, icon, label), &QToolButton::clicked, this,
-                [this, prefix] { editor->prefixLines(prefix); });
+                [this, prefix] { formatText([&] { editor->prefixLines(prefix); }); });
     };
     prefixButton(Glyph::Quote, "引用", "> ");
     prefixButton(Glyph::Bullet, "列表", "- ");
@@ -350,9 +408,14 @@ void MainWindow::buildFormatBar(QHBoxLayout *row)
             return;
         }
         const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(relative, "/"));
-        editor->wrap("![", "](" + encoded + ")", QFileInfo(path).baseName());
+        formatText([&] { editor->wrap("![", "](" + encoded + ")", QFileInfo(path).baseName()); });
     });
     row->addStretch();
+    editHint = status(row);
+    editHint->setMinimumWidth(0);
+    editHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    row->setStretchFactor(editHint, 4);
+    editHint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     sync = button(row, Glyph::Sync, "同步滚动");
     sync->setCheckable(true);
     sync->setChecked(settings.value("sync", true).toBool());
@@ -362,6 +425,78 @@ void MainWindow::buildFormatBar(QHBoxLayout *row)
     sync->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     sync->setFixedSize(98, 29);
     connect(sync, &QToolButton::toggled, this, [this] { syncScroll(true); });
+}
+
+void MainWindow::editExpression(int index, const QString &body)
+{
+    // Look up the occurrence again because typing before an image shifts its
+    // source offsets. Identical formulas can share a bitmap but not a range.
+    if (dirty) {
+        refresh();
+        return;
+    }
+    const auto parsed = extractExpressions(editor->source());
+    if (index < 0 || index >= parsed.expressions.size() || parsed.expressions.at(index).body != body)
+        return;
+    const auto &item = parsed.expressions.at(index);
+    const bool diagram = item.kind == ExpressionKind::Mermaid;
+    QDialog dialog(this);
+    dialog.setWindowTitle(diagram ? "编辑 Mermaid" : "编辑公式");
+    dialog.resize(560, diagram ? 350 : 220);
+    auto layout = new QVBoxLayout(&dialog);
+    auto input = new QPlainTextEdit(body);
+    input->setStyleSheet(QString("background: %1; border: 1px solid %2; border-radius: 5px; padding: 6px;")
+                         .arg(colors.paper.name(), colors.edge.name()));
+    input->setFont(colors.look.sourceFont(colors.look.sourceSize));
+    input->selectAll();
+    layout->addWidget(input);
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto ok = buttons->button(QDialogButtonBox::Ok);
+    ok->setText("确定");
+    buttons->button(QDialogButtonBox::Cancel)->setText("取消");
+    connect(input, &QPlainTextEdit::textChanged, &dialog, [=] {
+        const auto text = input->toPlainText();
+        ok->setEnabled(!text.trimmed().isEmpty()
+                       && (item.kind != ExpressionKind::Inline || !text.contains('\n')));
+    });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    auto replacement = input->document()->toRawText().replace(QChar::ParagraphSeparator, '\n');
+    if (replacement == body)
+        return;
+    QTextCursor cursor(editor->document());
+    cursor.setPosition(item.bodyStart);
+    cursor.setPosition(item.bodyStart + body.size(), QTextCursor::KeepAnchor);
+    cursor.insertText(replacement);
+    editor->setTextCursor(cursor);
+    refresh();
+}
+
+void MainWindow::history(bool redo)
+{
+    if (redo)
+        editor->redo();
+    else
+        editor->undo();
+    if (mode == Visual) {
+        refresh();
+        preview->ensureCursorVisible();
+    }
+}
+
+void MainWindow::formatText(const std::function<void()> &operation)
+{
+    if (mode == Visual && !live->selectSource())
+        return;
+    operation();
+    if (mode == Visual) {
+        refresh();
+        preview->setFocus();
+        preview->ensureCursorVisible();
+    }
 }
 
 void MainWindow::buildSearch(QHBoxLayout *row)
@@ -426,9 +561,14 @@ void MainWindow::applyAppearance()
 {
     const auto theme = settings.value("theme", 0).toInt();
     const bool dark = theme == 2 || (!theme && qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark);
-    colors = Colors(dark);
+    colors = Colors(dark, colors.look);
     setPalette(colors.palette());
-    setStyleSheet(colors.styleSheet());
+    static_cast<PaperSplitter *>(splitter)->look = colors.look;
+    splitter->update();
+    auto css = colors.styleSheet();
+    if (!colors.look.image.isNull() && colors.look.opacity)
+        css += "QPlainTextEdit, QTextBrowser { background: transparent; }";
+    setStyleSheet(css);
     for (auto b : findChildren<QToolButton *>()) {
         if (!b->property("glyph").isValid())
             continue;
@@ -448,6 +588,8 @@ void MainWindow::applyAppearance()
 
 void MainWindow::setZoom(int percent)
 {
+    if (mode == Visual)
+        live->selectSource(false);
     zoom = qBound(60, percent, 200);
     zoomButton->setText(QString::number(zoom) + "%");
     editor->setAppearance(colors, zoom);
@@ -457,15 +599,24 @@ void MainWindow::setZoom(int percent)
 
 void MainWindow::setMode(Mode next)
 {
-    const auto progress = fraction(mode == Read ? preview->verticalScrollBar() : editor->verticalScrollBar());
+    const bool wasVisual = mode == Visual;
+    const auto progress = fraction(mode == Read || wasVisual ? preview->verticalScrollBar() : editor->verticalScrollBar());
     updating = true;
+    if (wasVisual)
+        live->selectSource(false);
     mode = next;
+    if (wasVisual || mode == Visual) {
+        live->setEnabled(mode == Visual);
+        dirty = true;
+    }
     if (mode != Read)
         editor->ensureLoaded();
     modes->button(mode)->setChecked(true);
     formatBar->setVisible(mode != Read);
+    editHint->clear();
+    editHint->setVisible(mode == Visual);
     sync->setVisible(mode == Split);
-    editor->setVisible(mode != Read);
+    editor->setVisible(mode == Source || mode == Split);
     preview->setVisible(mode != Source);
     if (mode == Source) {
         preview->release();
@@ -513,13 +664,15 @@ void MainWindow::refresh()
     timer.stop();
     if (updating)
         return;
+    if (mode == Visual && preview->composing() && preview->hasFocus())
+        return;
     updating = true;
     editor->updateHighlighting();
     if (mode != Source && dirty) {
         auto *bar = preview->verticalScrollBar();
         const auto progress = fraction(bar);
         preview->render(editor->source(), file.path.isEmpty() ? QString() : QFileInfo(file.path).absolutePath(),
-                        colors, zoom);
+                        colors, zoom, mode == Visual ? live : nullptr);
         bar->setValue(qRound(progress * bar->maximum()));
         dirty = false;
     }
@@ -563,14 +716,14 @@ void MainWindow::toggleSearch(bool show)
 {
     findBar->setVisible(show);
     if (show) {
-        const auto cursor = mode == Read ? preview->textCursor() : editor->textCursor();
+        const auto cursor = mode == Read || mode == Visual ? preview->textCursor() : editor->textCursor();
         if (cursor.hasSelection() && cursor.selectionEnd() - cursor.selectionStart() < 100)
             query->setText(cursor.selectedText());
         query->selectAll();
         query->setFocus();
     } else {
         hint->clear();
-        if (mode == Read)
+        if (mode == Read || mode == Visual)
             preview->setFocus();
         else
             editor->setFocus();
@@ -582,7 +735,7 @@ void MainWindow::findText(bool backward, bool incremental)
     hint->clear();
     if (query->text().isEmpty())
         return;
-    auto cursor = mode == Read ? preview->textCursor() : editor->textCursor();
+    auto cursor = mode == Read || mode == Visual ? preview->textCursor() : editor->textCursor();
     auto doc = cursor.document();
     if (incremental)
         cursor.setPosition(cursor.selectionStart());
@@ -594,7 +747,7 @@ void MainWindow::findText(bool backward, bool incremental)
         found = doc->find(query->text(), backward ? doc->characterCount() - 1 : 0, flags);
     if (found.isNull())
         hint->setText("未找到");
-    else if (mode == Read)
+    else if (mode == Read || mode == Visual)
         preview->setTextCursor(found);
     else
         editor->setTextCursor(found);
@@ -658,6 +811,8 @@ bool MainWindow::openFile(const QString &path)
 
 void MainWindow::setDocument(DocumentFile info, const QString &text, bool isExample)
 {
+    if (mode == Visual)
+        QApplication::inputMethod()->reset();
     updating = true;
     file = std::move(info);
     example = isExample;
@@ -675,7 +830,7 @@ bool MainWindow::maybeSave()
 {
     if (!editor->document()->isModified())
         return true;
-    auto answer = QMessageBox::question(this, "墨页", "保存对文档的更改？",
+    auto answer = QMessageBox::question(this, "YY Markdown阅读器", "保存对文档的更改？",
                                         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
                                         QMessageBox::Save);
     return answer == QMessageBox::Discard || (answer == QMessageBox::Save && save(false));
@@ -728,7 +883,7 @@ void MainWindow::rememberFile()
 void MainWindow::updateTitle()
 {
     auto name = file.path.isEmpty() ? QString(example ? "示例.md" : "未命名.md") : QFileInfo(file.path).fileName();
-    setWindowTitle(name + "[*] - 墨页");
+    setWindowTitle(name + "[*] - YY Markdown阅读器");
     const bool modified = editor->document()->isModified();
     setWindowModified(modified);
     nameLabel->setToolTip(QDir::toNativeSeparators(file.path));
@@ -741,7 +896,7 @@ void MainWindow::updateTitle()
 void MainWindow::updateStatus()
 {
     const auto cursor = editor->textCursor();
-    const auto position = mode == Read ? QString() :
+    const auto position = mode == Read || mode == Visual ? QString() :
         QString("行 %1，列 %2     ").arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1);
     positionLabel->setText(position + QString::number(editor->sourceLength()) + " 字符");
 }

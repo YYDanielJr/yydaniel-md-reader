@@ -4,19 +4,19 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $BuildDir "InkPage.exe"
+$exe = Join-Path $BuildDir "YYMarkdownReader.exe"
 if (!(Test-Path -LiteralPath $exe)) {
-    throw "Build InkPage.exe in $BuildDir first."
+    throw "Build YYMarkdownReader.exe in $BuildDir first."
 }
 $qtBin = Split-Path -Parent (Get-Command windeployqt.exe).Source
 $qt = Split-Path -Parent $qtBin
-$folder = Join-Path $OutputDir "InkPage"
-$archive = Join-Path $OutputDir "InkPage-win64.zip"
+$folder = Join-Path $OutputDir "YYMarkdownReader"
+$archive = Join-Path $OutputDir "YYMarkdownReader-win64.zip"
 if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $archive)) {
     throw "Choose an empty -OutputDir to avoid shipping old files."
 }
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
-$target = Join-Path $folder "InkPage.exe"
+$target = Join-Path $folder "YYMarkdownReader.exe"
 Copy-Item -LiteralPath $exe -Destination $target
 Copy-Item -LiteralPath (Join-Path $BuildDir "inkpage_render.dll") -Destination $folder
 & windeployqt.exe --release --compiler-runtime --no-translations --no-opengl-sw `
