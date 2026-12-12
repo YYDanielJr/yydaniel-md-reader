@@ -2,6 +2,7 @@
 
 #include <QRegularExpression>
 #include <QTextDocument>
+#include <algorithm>
 
 namespace Live {
 QTextBlock Line::lastBlock() const
@@ -202,19 +203,37 @@ QString project(Line &line, const QString &text, const ParsedMarkdown &parsed, i
 {
     const auto raw = QStringView(text);
     QString visible;
-    const auto append = [&](int from, int to) {
+    const auto literal = [&](int from, int to) {
         if (to <= from)
             return;
         line.runs.append({int(visible.size()), from, to - from});
         visible += raw.sliced(from, to - from);
     };
     if (line.code) {
-        append(0, text.size());
+        literal(0, text.size());
         line.length = visible.size();
         return visible;
     }
+    const int base = line.source.position();
+    auto next = std::lower_bound(parsed.breaks.cbegin(), parsed.breaks.cend(), base + begin,
+                                 [](const auto &tag, int pos) { return tag.start < pos; });
+    const auto append = [&](int from, int to) {
+        while (next != parsed.breaks.cend() && next->start < base + to) {
+            const auto tag = *next++;
+            if (tag.start < base + from || tag.end > base + to)
+                continue;
+            literal(from, tag.start - base);
+            // Leave a gap for the entire tag, just as for inline objects.
+            // Empty lines still need an insertion point on each side.
+            if (line.runs.isEmpty() || line.runs.last().visible + line.runs.last().length < visible.size())
+                line.runs.append({int(visible.size()), tag.start - base, 0});
+            visible += QChar::LineSeparator;
+            from = tag.end - base;
+        }
+        literal(from, to);
+    };
     static const QRegularExpression token(
-        R"((?:\\([\\|\x60*_~\[\]()!#])|\x60([^\x60]+)\x60|\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\*([^*\n]+)\*|_([^_\n]+)_))");
+        R"((?:\\([\\|\x60*_~\[\]()!#<>])|\x60([^\x60]+)\x60|\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\*([^*\n]+)\*|_([^_\n]+)_))");
     const auto inlineText = [&](auto &&self, int at, int stop, int depth) -> void {
         if (depth < 12) {
             for (const auto &match : token.globalMatchView(raw.left(stop), at)) {
@@ -231,7 +250,6 @@ QString project(Line &line, const QString &text, const ParsedMarkdown &parsed, i
         }
         append(at, stop);
     };
-    const int base = line.source.position();
     int at = begin;
     while (expression < parsed.expressions.size()) {
         const auto &item = parsed.expressions.at(expression);
@@ -249,6 +267,8 @@ QString project(Line &line, const QString &text, const ParsedMarkdown &parsed, i
         ++expression;
     }
     inlineText(inlineText, at, end, 0);
+    if (visible.endsWith(QChar::LineSeparator))
+        line.runs.append({int(visible.size()), end, 0});
     line.length = visible.size();
     return visible;
 }

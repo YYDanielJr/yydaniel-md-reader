@@ -266,7 +266,7 @@ void LiveEdit::applyChange(QTextBlock block, int start, int removed, QString tex
     const bool pending = view->isRendering();
     if (pending)
         view->cancelGraphics();
-    static const QRegularExpression markup(R"([*_\x60$~#>\[\]()\\\n])");
+    static const QRegularExpression markup(R"([*_\x60$~#<>\[\]()\\\n])");
     bool reparse = pending || multiline || markup.match(text).hasMatch()
         || markup.match(edit.selectedText()).hasMatch() || patch->first != patch->last;
     text.replace(QChar::ParagraphSeparator, '\n');
@@ -307,7 +307,8 @@ bool LiveEdit::beginCell(QEvent *event)
     auto block = cursor.block();
     auto line = mapping(block);
     if (!line || !line->cell || line->length != block.length() - 1 || line->length > 16384
-        || block.text().contains(QChar::ObjectReplacementCharacter))
+        || block.text().contains(QChar::ObjectReplacementCharacter)
+        || block.text().contains(QChar::LineSeparator))
         return false;
     const auto bounds = view->document()->documentLayout()->blockBoundingRect(block)
         .translated(-view->horizontalScrollBar()->value(), -view->verticalScrollBar()->value());

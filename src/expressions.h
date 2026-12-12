@@ -17,6 +17,12 @@ struct ParsedMarkdown {
     QString markdown;
     QList<Expression> expressions;
     char16_t marker = 0xe000;
+    // A tag is one visible position but occupies several source characters.
+    // Keep its spelling until Qt has identified code spans and code blocks.
+    struct Break { int start, end, padding; };
+    QList<Break> breaks;
+    char16_t breakMarker = 0xf800;
 };
 
 ParsedMarkdown extractExpressions(const QString &source);
+int breakTagLength(QStringView text);

@@ -153,6 +153,58 @@ private slots:
         QVERIFY(view.document()->isEmpty());
     }
 
+    void explicitLineBreaks()
+    {
+        Preview view;
+        view.resize(620, 460);
+        const QString md = "# 标题\n666\n## 二级\n### 三级\n为什么**加粗**呢？ <br>\n因为他 `代码`！";
+        view.render(md, {}, Colors(), 100);
+        QCOMPARE(view.document()->lastBlock().text(), QStringLiteral("为什么加粗呢？ \u2028因为他 代码！"));
+        QCOMPARE(view.document()->find("代码").charFormat().fontFixedPitch(), true);
+        QVERIFY(view.document()->find("加粗").charFormat().fontWeight() >= QFont::DemiBold);
+        capture(view, "breaks");
+
+        view.render("a<br>b<BR/>c<Br />d<br><br>e\n\nsoft\nwrap\n\nhard  \nbreak\\\nagain", {}, Colors(), 100);
+        QCOMPARE(view.toPlainText(), "a\nb\nc\nd\n\ne\nsoft wrap\nhard\nbreak\nagain");
+        view.render("a<br>  \nb\n\n- one<br>two\n\n> first<br>\n> next", {}, Colors(), 100);
+        QCOMPARE(view.toPlainText(), "a\nb\none\ntwo\nfirst\nnext");
+
+        view.render("a\\<br>b &lt;br&gt; `<br>` <b>text</b> <br class=x> <break> x<br>y\n\n"
+                    "```html\n<br>\n```\n\n    <BR />\n\n> ~~~\n> <br/>\n> ~~~", {}, Colors(), 100);
+        QCOMPARE(view.toPlainText(), "a<br>b <br> <br> <b>text</b> <br class=x> <break> x\ny\n<br>\n<BR />\n<br/>");
+    }
+
+    void breakBoundaries()
+    {
+        Preview view;
+        view.render("**first<br />second** [left<br>right](<br>)\n\n"
+                    "`literal\n<br>` ``<br />`` before<br/>after\n\n"
+                    "| header | heading |\n|---|---|\n|x<br />y|a`<br>`b|", {}, Colors(), 100);
+        auto doc = view.document();
+        QVERIFY(doc->find("second").charFormat().fontWeight() >= QFont::DemiBold);
+        QCOMPARE(doc->find("right").charFormat().anchorHref(), "br");
+        QCOMPARE(doc->begin().text(), QStringLiteral("first\u2028second left\u2028right"));
+        QCOMPARE(doc->begin().next().text(), QStringLiteral("literal <br> <br /> before\u2028after"));
+        auto table = qobject_cast<QTextTable *>(doc->rootFrame()->childFrames().value(0));
+        QVERIFY(table);
+        QCOMPARE(table->cellAt(1, 0).firstCursorPosition().block().text(), QStringLiteral("x\u2028y"));
+        QCOMPARE(table->cellAt(1, 1).firstCursorPosition().block().text(), "a<br>b");
+
+        const auto parsed = extractExpressions("$a<br>b$<br>\n\n```mermaid\nA[one<br/>two]\n```");
+        QCOMPARE(parsed.expressions.size(), 2);
+        QCOMPARE(parsed.expressions.first().body, "a<br>b");
+        QCOMPARE(parsed.expressions.last().body, "A[one<br/>two]");
+        QCOMPARE(parsed.breaks.size(), 1);
+
+        view.render("- top\n  - child\n    - deep<br>line\n\n"
+                    "\uf800\uf801keep<br>text\n\n[ref]: <br>\n\n[link][ref]", {}, Colors(), 100);
+        QVERIFY(view.toPlainText().contains("deep\nline"));
+        QVERIFY(view.toPlainText().contains(QStringLiteral("\uf800\uf801keep\ntext")));
+        QCOMPARE(view.document()->find("link").charFormat().anchorHref(), "br");
+        view.render(QString("a<br>").repeated(1100) + "end", {}, Colors(), 100);
+        QCOMPARE(view.toPlainText(), QString("a\n").repeated(1100) + "end");
+    }
+
     void largeSource()
     {
         Editor edit;
@@ -979,6 +1031,90 @@ private slots:
         QCOMPARE(edit->source(), "# Title\n\nBody content\n\n- list\n- again");
         window.setMode(MainWindow::Split);
         QCOMPARE(view->toPlainText(), "Title\nBody content\nlist\nagain");
+    }
+
+    void visualLineBreaks()
+    {
+        const auto path = temp.filePath("breaks.md");
+        QByteArray bytes("\xef\xbb\xbf# 标题\r\n\r\n为什么**加粗**呢？ <br>\r\n因为他 `代码`！\r\n\r\n"
+                         "first<BR />second\r\n\r\nfirst<BR />second\r\n\r\n"
+                         "alpha  \r\nbeta\\\r\ngamma\r\n\r\n"
+                         "> quoted<br>  \r\n> tail\r\n\r\n- item<br>\r\n  next\r\n\r\n"
+                         "| key | value |\r\n|---|---|\r\n|a<br/>b|cell|\r\n");
+        write(path, bytes);
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        window.setMode(MainWindow::Split);
+        QVERIFY(window.openFile(path));
+        for (auto mode : {MainWindow::Split, MainWindow::Read, MainWindow::Visual}) {
+            window.setMode(mode);
+            QVERIFY(view->toPlainText().contains("为什么加粗呢？ \n因为他 代码！"));
+            QVERIFY(!window.isWindowModified());
+        }
+        const auto replace = [&](QString old, QString value, int occurrence = 1) {
+            QTextCursor cursor(view->document());
+            for (int i = 0; i < occurrence; ++i)
+                cursor = view->document()->find(old, cursor);
+            QVERIFY2(!cursor.isNull(), qPrintable(old));
+            view->setTextCursor(cursor);
+            view->insertPlainText(value);
+            QVERIFY2(edit->source().contains(value), qPrintable(old));
+        };
+        replace("加粗", "修改");
+        replace("代码", "示例");
+        replace("second", "changed", 2);
+        replace("alpha", "Alpha");
+        replace("beta", "Beta");
+        replace("gamma", "Gamma");
+        replace("tail", "following");
+        replace("next", "continuation");
+        auto cursor = view->document()->find("cell");
+        QVERIFY(cursor.currentTable());
+        cursor = cursor.currentTable()->cellAt(1, 0).lastCursorPosition();
+        view->setTextCursor(cursor);
+        view->insertPlainText("!");
+        QVERIFY(edit->source().contains("|a<br/>b!|cell|"));
+        QTest::keyClick(view, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(edit->source().contains("|a<br/>b|cell|"));
+        QTest::keyClick(view, Qt::Key_Y, Qt::ControlModifier);
+        QTRY_VERIFY(edit->source().contains("|a<br/>b!|cell|"));
+        bytes.replace("加粗", "修改").replace("代码", "示例")
+            .replace("second\r\n\r\nalpha", "changed\r\n\r\nAlpha")
+            .replace("beta", "Beta").replace("gamma", "Gamma")
+            .replace("tail", "following").replace("next", "continuation").replace("b|cell|", "b!|cell|");
+        QTest::keyClick(view, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE(contents(path), bytes);
+        QVERIFY(window.openFile(path));
+        QVERIFY(view->toPlainText().contains("first\nsecond\nfirst\nchanged"));
+        QVERIFY(!window.isWindowModified());
+    }
+
+    void typeLineBreak()
+    {
+        const auto path = temp.filePath("typed-break.md");
+        write(path, "left");
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        view->moveCursor(QTextCursor::End);
+        QTest::keyClicks(view, "<br/>");
+        QTRY_COMPARE(view->toPlainText(), "left\n");
+        QTest::keyClicks(view, "right");
+        QCOMPARE(edit->source(), "left<br/>right");
+        QCOMPARE(view->toPlainText(), "left\nright");
+        // A selection that includes the non-literal tag cannot overwrite it.
+        auto cursor = view->document()->find("left");
+        cursor.setPosition(view->document()->find("right").selectionEnd(), QTextCursor::KeepAnchor);
+        view->setTextCursor(cursor);
+        view->insertPlainText("skip");
+        QTRY_COMPARE(view->toPlainText(), "left\nright");
+        QCOMPARE(edit->source(), "left<br/>right");
     }
 
     void visualParagraphs()

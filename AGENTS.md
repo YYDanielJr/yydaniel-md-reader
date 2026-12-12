@@ -7,7 +7,7 @@
 - `src/editor.*` 实现源码编辑、行号、按块高亮、Markdown 标记操作和按需载入。
 - `src/preview.*` 负责 Qt 原生 Markdown 排版、文档生命周期、链接和图片处理。
 - `src/liveedit.*` 管理即时编辑、输入法、光标、快捷键和大表格临时输入框。`src/liveblocks.cpp` 识别段落并处理列表树。`src/livemap.*` 管理字面文字区间和行内标记边界。`src/livetable.*` 处理表格映射、行列和对齐。只在即时编辑模式创建映射，保留视图编号 0 到 3 的含义。
-- `src/expressions.*` 在 Markdown 解析前识别数学公式、Mermaid 和受保护的代码区。`src/graphics.*` 在后台调用动态库，使用 Qt SVG 绘制图形，管理缓存和过期任务。
+- `src/expressions.*` 在 Markdown 解析前识别数学公式、Mermaid、显式换行和受保护的代码区。`src/preview.cpp` 和 `src/livemap.cpp` 共用换行识别结果，保留 `MarkdownNoHTML`。改动换行逻辑时需检查硬换行、软换行、代码、表格、续行映射和保存结果。`src/graphics.*` 在后台调用动态库，使用 Qt SVG 绘制图形，管理缓存和过期任务。
 - `native/` 是 Rust 原生模块。`src/lib.rs` 用 C 接口封装 RaTeX 和 mermaid-rs-renderer。依赖固定在 `Cargo.lock`。`docs/graphics.md` 同时用于内置示例和回归测试。
 - `src/documentfile.*` 处理 UTF-8、换行、外部修改检测和原子保存。
 - `src/appearance.*` 维护颜色、字体、矢量图标和持久化外观设置。`src/preferences.*` 提供个性化面板。预览调整时使用临时副本，确认后保存。背景图应限制解码尺寸并在两栏间共享。`assets/` 保存 Windows 图标、版本资源和内置示例。

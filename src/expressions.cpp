@@ -1,5 +1,19 @@
 #include "expressions.h"
 
+// The caller has already matched '<' or its temporary marker.
+int breakTagLength(QStringView text)
+{
+    if (text.size() < 4 || (text[1] != 'b' && text[1] != 'B')
+        || (text[2] != 'r' && text[2] != 'R'))
+        return 0;
+    int at = 3;
+    while (at < text.size() && (text[at] == ' ' || text[at] == '\t'))
+        ++at;
+    if (at < text.size() && text[at] == '/')
+        ++at;
+    return at < text.size() && text[at] == '>' ? at + 1 : 0;
+}
+
 namespace {
 constexpr int maxItems = 1024;
 constexpr int maxBody = 16384;
@@ -58,15 +72,20 @@ qsizetype skipCode(QStringView text, qsizetype start, qsizetype end)
 {
     const int width = run(text.sliced(start), backtick);
     auto pos = start + width;
-    while (pos < end) {
-        const auto next = text.sliced(pos, end - pos).indexOf(backtick);
-        if (next < 0)
-            break;
-        pos += next;
-        const int n = run(text.sliced(pos), backtick);
-        if (n == width)
-            return pos + n;
-        pos += n;
+    // A code span may continue across soft newlines. Bound lookahead when
+    // editing an unfinished span and never look through a blank paragraph.
+    const auto limit = qMin(text.size(), end + 4096);
+    while (pos < limit) {
+        if (text[pos] == backtick) {
+            const int n = run(text.sliced(pos), backtick);
+            if (n == width)
+                return pos + n;
+            pos += n;
+        } else {
+            if (text[pos] == '\n' && pos + 1 < limit && text[pos + 1] == '\n')
+                break;
+            ++pos;
+        }
     }
     return end;
 }
@@ -76,24 +95,32 @@ ParsedMarkdown extractExpressions(const QString &source)
 {
     ParsedMarkdown result;
     const QStringView text(source);
-    if (!text.contains('$') && !text.contains(u"\\(") && !text.contains(u"\\[")
+    bool hasBreaks = text.contains('<') && text.contains(u"<br", Qt::CaseInsensitive);
+    if (!hasBreaks && !text.contains('$') && !text.contains(u"\\(") && !text.contains(u"\\[")
         && !text.contains(u"\x60\x60\x60") && !text.contains(u"~~~")) {
         result.markdown = source;
         return result;
     }
 
-    // Reserve a collision-free range of single-character markers. Each marker remains
-    // one UTF-16 position when replaced by Qt's inline object or pending ellipsis.
+    // Expressions and breaks use disjoint ranges. Two adjacent unused characters
+    // distinguish inline tags from tags followed by a physical line ending.
     unsigned used = 0;
+    bool occupied[256] = {};
     for (const auto ch : text) {
         if (ch.unicode() >= 0xe000 && ch.unicode() < 0xf800)
             used |= 1u << ((ch.unicode() - 0xe000) / maxItems);
+        if (ch.unicode() >= 0xf800 && ch.unicode() < 0xf900)
+            occupied[ch.unicode() - 0xf800] = true;
     }
     while (used & 1) {
         result.marker += maxItems;
         used >>= 1;
     }
-    if (result.marker >= 0xf800) {
+    while (result.breakMarker < 0xf900 && (occupied[result.breakMarker - 0xf800]
+        || occupied[result.breakMarker - 0xf800 + 1]))
+        result.breakMarker += 2;
+    hasBreaks = hasBreaks && result.breakMarker < 0xf900;
+    if (result.marker >= 0xf800 && !hasBreaks) {
         result.markdown = source;
         return result;
     }
@@ -101,7 +128,8 @@ ParsedMarkdown extractExpressions(const QString &source)
     qsizetype copied = 0;
     const auto take = [&](qsizetype start, qsizetype end, ExpressionKind kind,
                           QStringView body, QStringView fallback) {
-        if (body.isEmpty() || body.size() > maxBody || result.expressions.size() >= maxItems)
+        if (body.isEmpty() || body.size() > maxBody || result.expressions.size() >= maxItems
+            || result.marker >= 0xf800)
             return;
         result.markdown += text.sliced(copied, start - copied);
         if (kind != ExpressionKind::Inline)
@@ -114,17 +142,20 @@ ParsedMarkdown extractExpressions(const QString &source)
         copied = end;
     };
 
-    for (qsizetype pos = 0; pos < text.size() && result.expressions.size() < maxItems;) {
+    for (qsizetype pos = 0; pos < text.size() && (hasBreaks || result.expressions.size() < maxItems);) {
         auto end = lineEnd(text, pos);
         const auto line = text.sliced(pos, end - pos);
         const int indent = run(line, ' ');
-        if (indent >= 4 || line.startsWith('\t') || line.size() == indent) {
+        const bool indented = indent >= 4 || line.startsWith('\t');
+        // Deeply nested list items can have the same indent as code. Let Qt
+        // classify these lines before converting their marked break tags.
+        if (line.size() == indent || (indented && (!hasBreaks || !line.contains('<')))) {
             pos = end + 1;
             continue;
         }
         const auto tail = line.sliced(indent);
         const QChar first = tail.front();
-        if (first == backtick || first == '~') {
+        if (!indented && (first == backtick || first == '~')) {
             const int width = run(tail, first);
             if (width >= 3) {
                 const auto close = closingFence(text, end + 1, first, width);
@@ -146,8 +177,12 @@ ParsedMarkdown extractExpressions(const QString &source)
             const auto ch = text[i];
             if (ch == backtick) {
                 i = skipCode(text, i, end);
+                if (i > end)
+                    end = lineEnd(text, i);
                 continue;
             }
+            if (ch == ']' && i + 1 < end && text[i + 1] == ':' && tail.startsWith('['))
+                break; // Reference link definition, including angle-bracket destinations.
             if (ch == ']' && i + 1 < end && text[i + 1] == '(') {
                 int depth = 1;
                 i += 2;
@@ -157,6 +192,27 @@ ParsedMarkdown extractExpressions(const QString &source)
                     if (text[i] == '\\') ++i;
                     ++i;
                 }
+                continue;
+            }
+            if (hasBreaks && ch == '<') {
+                const auto after = i + breakTagLength(text.sliced(i));
+                if (after > i) {
+                    auto next = after;
+                    while (next < end && (text[next] == ' ' || text[next] == '\t'))
+                        ++next;
+                    const bool atEnd = next == end;
+                    const int padding = atEnd && !indented ? int(end - after) : 0;
+                    result.breaks.append({int(i), int(after), padding});
+                    result.markdown += text.sliced(copied, i - copied);
+                    result.markdown += QChar(char16_t(result.breakMarker + atEnd));
+                    result.markdown += text.sliced(i + 1, after - i - 1);
+                    // Avoid a second Markdown hard break from trailing spaces.
+                    copied = i = after + padding;
+                    continue;
+                }
+            }
+            if (indented) {
+                i += ch == '\\' ? 2 : 1;
                 continue;
             }
             if (ch != '$' && ch != '\\') {
@@ -191,7 +247,7 @@ ParsedMarkdown extractExpressions(const QString &source)
         }
         pos = end + 1;
     }
-    if (result.expressions.isEmpty())
+    if (result.expressions.isEmpty() && result.breaks.isEmpty())
         result.markdown = source;
     else
         result.markdown += text.sliced(copied);

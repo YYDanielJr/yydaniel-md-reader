@@ -20,19 +20,58 @@ const QRegularExpression listItem(
 
 // Never match the first half of a soft-wrapped paragraph to an identical
 // standalone line elsewhere. Only coalesce ordinary continuation lines.
-bool continues(const QString &text)
+int quoteDepth(QStringView text)
+{
+    int depth = 0;
+    for (const auto ch : text) {
+        if (ch == '>')
+            ++depth;
+        else if (ch != ' ' && ch != '\t')
+            break;
+    }
+    return depth;
+}
+
+bool continues(QStringView text, int quotes)
 {
     static const QRegularExpression boundary(
         R"(^\s*(?:$|#{1,6}(?:\s|$)|>|(?:[-+*]|\d{1,9}[.)])(?:\s|$)|\x60{3}|~{3}|[-=*_]{3,}\s*$|\$\$|\\\[|\|))");
-    return !boundary.match(text).hasMatch();
+    for (int i = 0; i < quotes; ++i) {
+        while (!text.isEmpty() && (text.front() == ' ' || text.front() == '\t'))
+            text = text.sliced(1);
+        if (!text.startsWith('>'))
+            return false;
+        text = text.sliced(1);
+    }
+    return !boundary.matchView(text).hasMatch();
 }
 
-QString projectLine(Line &line, const QString &text, const ParsedMarkdown &parsed, int expression)
+// Qt imports a Markdown hard break as a new QTextBlock. A backslash
+// only escapes a physical newline inside a paragraph, never at EOF.
+bool hardBreak(const QString &text, const QTextBlock &block, int quotes)
+{
+    if (!text.endsWith("  ") && !text.endsWith('\\'))
+        return false;
+    if (text.endsWith('\\')) {
+        int n = 1;
+        while (n < text.size() && text[text.size() - n - 1] == '\\')
+            ++n;
+        if (!(n % 2))
+            return false;
+    }
+    return block.next().isValid() && continues(block.next().text(), quotes);
+}
+
+QString projectLine(Line &line, const QString &text, const ParsedMarkdown &parsed, int expression, bool hard)
 {
     const int begin = prefix.match(text).capturedEnd();
     int end = text.size();
-    while (end > begin && text.at(end - 1).isSpace())
+    if (hard && text.endsWith('\\')) {
         --end;
+    } else {
+        while (end > begin && text.at(end - 1).isSpace())
+            --end;
+    }
     return project(line, text, parsed, expression, begin, end);
 }
 
@@ -84,6 +123,11 @@ void LiveEdit::prepare(ParsedMarkdown &parsed, const QString &sourceText)
     if (prefix.match(text).capturedLength() != text.size())
         return;
     int offset = caretLine.position() + text.size();
+    for (const auto &tag : parsed.breaks) {
+        if (tag.start >= caretLine.position())
+            break;
+        offset -= tag.padding;
+    }
     for (const auto &item : parsed.expressions) {
         if (item.start >= caretLine.position() + caretLine.length())
             break;
@@ -169,24 +213,35 @@ void LiveEdit::mapBlocks(QTextDocument *doc, const ParsedMarkdown &parsed)
         auto line = std::make_unique<Line>();
         line->source = block;
         line->code = fence;
-        auto visible = projectLine(*line, text, parsed, expression);
+        const int quotes = quoteDepth(text);
+        bool hard = !fence && hardBreak(text, block, quotes);
+        auto visible = projectLine(*line, text, parsed, expression, hard);
         const bool item = !fence && listItem.match(text).hasMatch();
-        if (!fence && (continues(text) || item) && !visible.isEmpty()) {
+        if (!fence && (continues(text, quotes) || item) && !visible.isEmpty()) {
             while (block.next().isValid() && visible.size() < 65536) {
+                if (hard && !visible.endsWith(QChar::LineSeparator))
+                    break;
                 auto nextText = block.next().text();
-                if (nextText.size() > 65536 || !continues(nextText)
+                if (nextText.size() > 65536 || !continues(nextText, quotes)
                     || (!tables.isEmpty() && nextText.contains('|') && block.next().next().text().contains('|')))
                     break;
                 block = block.next();
                 advance(block.position());
                 Line tail;
                 tail.source = block;
-                const auto part = projectLine(tail, nextText, parsed, expression);
+                hard = hardBreak(nextText, block, quotes);
+                const auto part = projectLine(tail, nextText, parsed, expression, hard);
                 if (part.isEmpty()) {
                     visible.clear();
                     break;
                 }
-                visible += ' ';
+                if (visible.endsWith(QChar::LineSeparator)) {
+                    // The next line owns the insertion point after the break.
+                    if (!line->runs.isEmpty() && !line->runs.last().length)
+                        line->runs.removeLast();
+                } else {
+                    visible += ' ';
+                }
                 tail.shift(block.position() - line->source.position());
                 for (auto run : std::as_const(tail.runs)) {
                     run.visible += visible.size();

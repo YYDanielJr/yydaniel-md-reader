@@ -34,11 +34,11 @@ git log --all --name-only --pretty=format: | Sort-Object -Unique
 仅发布源码时可以跳过本节。先按[构建指南](build.md)准备工具链和 Inno Setup。更新版本时只改 CMake 项目版本，使用三段十进制数字。程序和安装器的文件版本、产品版本以及“已安装的应用”会显示对应版本。
 
 ```powershell
-$build = "build/release-0.4.1"
-$out = "dist/release-0.4.1"
+$build = "build/release-0.4.2"
+$out = "dist/release-0.4.2"
 python scripts/build_windows.py --build-dir $build
 python scripts/package_windows.py --build-dir $build --output-dir $out
-$setup = Join-Path $out "YYMarkdownReader-0.4.1-windows-x64-setup.exe"
+$setup = Join-Path $out "YYMarkdownReader-0.4.2-windows-x64-setup.exe"
 (Get-Item -LiteralPath $setup).VersionInfo | Format-List FileVersion,ProductVersion
 $expected = ((Get-Content -LiteralPath "$setup.sha256" -Raw) -split "\s+")[0]
 if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {

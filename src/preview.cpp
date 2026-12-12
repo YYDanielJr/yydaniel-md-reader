@@ -62,6 +62,46 @@ private:
     qsizetype remaining = 24 * 1024 * 1024;
 };
 
+// Qt resolves Markdown structure first. In particular, a physical newline can
+// become a space, start another block or belong to a table/list/quoted code.
+// Only marked tags in prose turn into a line separator within the same block.
+void resolveBreaks(QTextDocument *doc, const ParsedMarkdown &parsed)
+{
+    if (parsed.breaks.isEmpty())
+        return;
+    const QChar tag(parsed.breakMarker), ending(char16_t(parsed.breakMarker + 1));
+    QTextCursor cursor(doc);
+    cursor.beginEditBlock();
+    for (auto block = doc->begin(); block.isValid(); block = block.next()) {
+        const auto text = block.text();
+        if (!text.contains(tag) && !text.contains(ending))
+            continue;
+        const auto format = block.blockFormat();
+        const bool code = format.hasProperty(QTextFormat::BlockCodeFence)
+            || format.hasProperty(QTextFormat::BlockCodeLanguage);
+        // Work backwards so positions in the original block stay valid.
+        for (int i = int(text.size()) - 1; i >= 0; --i) {
+            if (text[i] != tag && text[i] != ending)
+                continue;
+            const int length = breakTagLength(QStringView(text).sliced(i));
+            if (!length)
+                continue;
+            cursor.setPosition(block.position() + i + 1);
+            const bool literal = code || cursor.charFormat().fontFixedPitch();
+            int stop = i + 1;
+            if (!literal) {
+                stop = i + length;
+                if (text[i] == ending && stop < text.size() && text[stop] == ' ')
+                    ++stop;
+            }
+            cursor.setPosition(block.position() + stop);
+            cursor.setPosition(block.position() + i, QTextCursor::KeepAnchor);
+            cursor.insertText(literal ? QChar('<') : QChar(QChar::LineSeparator));
+        }
+    }
+    cursor.endEditBlock();
+}
+
 void styleTable(QTextTable *table, const Colors &colors)
 {
     auto format = table->format();
@@ -220,6 +260,7 @@ void Preview::render(const QString &source, const QString &directory, const Colo
     doc->setIndentWidth(26);
     const QTextDocument::MarkdownFeatures dialect = QTextDocument::MarkdownDialectGitHub;
     doc->setMarkdown(parsed.markdown, dialect | QTextDocument::MarkdownNoHTML);
+    resolveBreaks(doc, parsed);
     if (live)
         live->mapBlocks(doc, parsed);
     styleBlocks(doc, theme, pixels);

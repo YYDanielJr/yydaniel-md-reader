@@ -8,7 +8,7 @@ A native Markdown reader and editor built with C++20 and Qt 6 Widgets. It render
 
 ## Run on Windows
 
-Version 0.4.1 targets Windows 11 x64. The interface is in Simplified Chinese.
+Version 0.4.2 targets Windows 11 x64. The interface is in Simplified Chinese.
 
 The x64 installer requires administrator approval and installs for all users in `C:\Program Files\YY Markdown Reader` by default. Each account keeps its own preferences and choice of default Markdown app.
 
