@@ -33,7 +33,7 @@
 - 涉及大文档或资源占用时，按 `docs/performance.md` 在相同缩放、构建类型和样本下分别运行四种模式的 `inkpage_probe`。说明测试环境和测量口径。
 - 功能或限制变化时同步中英文 README、`docs/usage.md` 和示例。构建变化写入 `docs/build.md`，更新版本时维护 `CHANGELOG.md`。新增随包文件时同步 `tools/package.ps1` 并核对文档相对链接。
 - 发布 Windows 包时按 `docs/release.md` 映射 Rust 源码路径，在全新构建目录编译并使用独立的打包输出目录。检查本机路径、校验值、解压后的依赖、中文翻译、启动和离线图形。按 `THIRD_PARTY_NOTICES.md` 核对许可与源码提供要求。
-- 应用、安装器和卸载项均使用 CMake 项目版本。升级时保持 AppId、ProgID 和 `src/main.cpp` 中的运行互斥量名称稳定。文件关联仅注册当前用户的候选应用，保留系统默认选择和用户设置。验证安装、同版本修复、升级、降级拦截及卸载时使用隔离环境。
+- 应用、安装器和卸载项均使用 CMake 项目版本。升级时保持 AppId、ProgID 和 `src/main.cpp` 中的运行互斥量名称稳定。安装器默认使用 64 位 Program Files、公共快捷方式和机器级候选应用注册，保留每个账户的默认选择和个人设置。不得以管理员权限执行个人安装版注册表中记录的命令。验证个人版迁移、安装、同版本修复、升级、降级拦截及卸载时使用隔离环境。
 - 改动 Python 构建和打包脚本时运行 `python tests/test_windows_scripts.py`，覆盖版本、构建记录和二进制文件校验。用实际安装包核对 Windows 文件版本、产品版本和 SHA-256。
 - 禁止把本机 SDK 路径、构建目录、发布包、凭据或用户设置提交到 Git。截图、样本和日志要脱敏。安全报告按 `SECURITY.md` 处理。
 - 任务结束前检查 `git diff --check`、`git diff --cached --check` 和 `git status --short`，保留用户已有的改动。

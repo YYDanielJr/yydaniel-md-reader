@@ -4,10 +4,11 @@
 
 ## 安装、默认应用与升级
 
-- **安装版**。运行文件名以 `windows-x64-setup.exe` 结尾的安装包。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\YY Markdown Reader`，自动添加开始菜单项，可选桌面快捷方式。
+- **安装版**。运行文件名以 `windows-x64-setup.exe` 结尾的安装包并批准管理员授权。默认目录为系统 64 位 Program Files 下的 `YY Markdown Reader`，通常是 `C:\Program Files\YY Markdown Reader`。所有用户都可从开始菜单启动，也可选择在公共桌面创建快捷方式。
+- **从个人安装版迁移**。如果之前安装在 `%LOCALAPPDATA%\Programs\YY Markdown Reader`，请在原账户的 Windows“已安装的应用”中卸载旧版，再运行新版安装包。个人文档和阅读设置会保留。若其他账户也装过个人版，请在相应账户中分别卸载。便携版无需卸载。
 - **默认应用**。安装完成时可选择“打开 Windows 默认应用设置”。也可以在“设置 → 应用 → 默认应用”中搜索 YY Markdown Reader，分别选择 `.md`、`.markdown`、`.mdown` 和 `.mkd`。安装不会替你改变已有的默认应用，也不关联 `.txt`。
 - **升级与修复**。先保存并关闭所有窗口，再运行新版安装包。安装目录和个人设置会保留。同版本可以重新安装，旧版安装包会拒绝覆盖新版。程序不会在后台检查或下载更新。
-- **卸载**。在 Windows“已安装的应用”中选择 YY Markdown Reader。卸载会移除程序、快捷方式和应用注册，文档与个人设置保留。需要清空最近文件时，请在卸载前从“文件 → 最近打开”中清空。
+- **卸载**。在 Windows“已安装的应用”中选择 YY Markdown Reader。授权后会为整台电脑移除程序、快捷方式和应用注册，文档与个人设置保留。需要清空最近文件时，请在卸载前从“文件 → 最近打开”中清空。
 - **便携版**。完整解压 `YYMarkdownReader-win64.zip`，运行 `YYMarkdownReader.exe`，保留同目录的 DLL、插件和翻译文件。便携版与安装版共用当前账户的设置。两者应放在不同目录。
 
 ## 开始使用

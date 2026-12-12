@@ -60,6 +60,20 @@ class WindowsBuildTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package.verify_version("pwsh", self.directory / build.EXE, "1.2.3")
 
+    def test_installer_scope_matches_program_files(self):
+        script = (build.ROOT / "scripts/windows.iss").read_text(encoding="utf-8")
+        setup = script.split("[Setup]", 1)[1].split("[Tasks]", 1)[0].splitlines()
+        self.assertIn("PrivilegesRequired=admin", setup)
+        self.assertIn("ArchitecturesInstallIn64BitMode=x64compatible", setup)
+        self.assertIn(r"DefaultDirName={commonpf64}\{#Product}", setup)
+        self.assertIn(r"{commonprograms}\{#Product}", script)
+        self.assertIn(r"{commondesktop}\{#Product}", script)
+        registrations = [line for line in script.splitlines() if line.startswith("Root:")]
+        self.assertTrue(registrations)
+        self.assertTrue(all(line.startswith("Root: HKLM;") for line in registrations))
+        self.assertIn("ms-settings:defaultapps?registeredAppMachine=", script)
+        self.assertNotIn("UserChoice", script)
+
 
 if __name__ == "__main__":
     unittest.main()

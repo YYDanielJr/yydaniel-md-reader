@@ -8,9 +8,11 @@ A native Markdown reader and editor built with C++20 and Qt 6 Widgets. It render
 
 ## Run on Windows
 
-Version 0.4.0 has been tested on Windows 11 x64. The interface is in Simplified Chinese.
+Version 0.4.1 targets Windows 11 x64. The interface is in Simplified Chinese.
 
-If a Windows build is available in **Releases**, run the x64 setup executable for a per-user installation. You can choose the default Markdown app in Windows Settings. To upgrade, save your work, close the reader and run the newer installer. For portable use, extract the entire `YYMarkdownReader-win64.zip` archive and run `YYMarkdownReader.exe`. Open a UTF-8 Markdown file with `Ctrl+O` or drag it into the window.
+The x64 installer requires administrator approval and installs for all users in `C:\Program Files\YY Markdown Reader` by default. Each account keeps its own preferences and choice of default Markdown app.
+
+If you have the older per-user installation, uninstall it in Windows Settings first. Your documents and preferences are preserved. For subsequent upgrades, save your work, close the reader and run the newer installer. For portable use, extract the entire `YYMarkdownReader-win64.zip` archive and run `YYMarkdownReader.exe`. Open a UTF-8 Markdown file with `Ctrl+O` or drag it into the window.
 
 | Shortcut | Mode | What you can do |
 | --- | --- | --- |

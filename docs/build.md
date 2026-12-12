@@ -17,7 +17,7 @@
 
 ## 用 Python 构建和打包
 
-脚本面向 Windows x64 和 Qt MinGW 64 位套件，使用 Python 3.11 或更高版本的标准库。制作 Setup 还需要 [Inno Setup](https://jrsoftware.org/inno-setup/downloads)，已验证 6.7.4。用户运行成品时无需安装这些工具。
+脚本面向 Windows x64 和 Qt MinGW 64 位套件，使用 Python 3.11 或更高版本的标准库。制作 Setup 还需要 [Inno Setup](https://jrsoftware.org/inno-setup/downloads)，已验证 6.7.4。安装包需要管理员授权，默认安装到系统的 64 位 Program Files 目录。用户运行成品时无需安装这些工具。
 
 ```powershell
 $env:QTDIR = "C:\Qt\6.11.1\mingw_64"
@@ -30,7 +30,7 @@ python scripts/package_windows.py
 | 步骤 | 输入和输出 |
 | --- | --- |
 | 构建 | 配置 Ninja Release，编译 C++ 和 Rust，默认运行 CTest。主程序和原生库位于 `build/windows-x64/`，`windows-build.json` 记录版本、构建环境和文件哈希，仅供本地打包使用。 |
-| 打包 | 读取同一次构建的记录，检查版本与哈希，调用 `tools/package.ps1 -StageOnly` 部署 Qt 和许可证，最后调用 Inno Setup。生成 `dist/windows/YYMarkdownReader-0.4.0-windows-x64-setup.exe` 和 `.exe.sha256`。 |
+| 打包 | 读取同一次构建的记录，检查版本与哈希，调用 `tools/package.ps1 -StageOnly` 部署 Qt 和许可证，最后调用 Inno Setup。生成 `dist/windows/YYMarkdownReader-0.4.1-windows-x64-setup.exe` 和 `.exe.sha256`。 |
 
 - `--qt-dir` 优先于 `QTDIR`。都未指定时依次检查 PATH 中的 `windeployqt` 和项目 CMake 缓存。默认在 Qt 安装树的 `Tools` 中查找 Ninja 和配套 MinGW。可用 `--mingw-dir` 手动指定工具链。
 - `--offline` 仅使用本机 Cargo 缓存。优先使用 `CARGO_HOME`，其次为已有的 `build/cargo-home`，最后为当前用户的 `.cargo`。用 `-j 4` 限制并行编译任务。仅在本地快速验证时使用 `--skip-tests`。
@@ -81,8 +81,8 @@ git diff --check
 当前脚本面向 Windows x64、单配置 Release 构建。保持与构建时相同的 Qt、MinGW 和 Cargo 环境。下例用于本机试用。**准备公开发布时，请先按[发布检查](release.md)重新构建，减少二进制中残留的本机路径。**
 
 ```powershell
-.\tools\package.ps1 -BuildDir build -OutputDir dist\0.4.0
-Get-FileHash -Algorithm SHA256 -LiteralPath dist\0.4.0\YYMarkdownReader-win64.zip
+.\tools\package.ps1 -BuildDir build -OutputDir dist\0.4.1
+Get-FileHash -Algorithm SHA256 -LiteralPath dist\0.4.1\YYMarkdownReader-win64.zip
 ```
 
 脚本使用 `windeployqt` 部署运行库和插件，并复制中文翻译、原生模块、文档、示例及许可证。输出包括程序目录、ZIP 和同名的 `.zip.sha256` 校验文件。若已有同名输出，请为 `-OutputDir` 指定新路径。公开分发前按[发布检查](release.md)核对压缩包。

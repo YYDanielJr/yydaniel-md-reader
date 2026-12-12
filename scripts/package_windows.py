@@ -1,4 +1,4 @@
-"""Create a per-user Inno Setup installer from a verified Windows build."""
+"""Create a machine-wide Inno Setup installer from a verified Windows build."""
 
 import argparse
 import json

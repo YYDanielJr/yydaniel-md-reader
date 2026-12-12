@@ -8,7 +8,7 @@ YY Markdown阅读器是一款原生桌面 Markdown 阅读与编辑器。可以�
 
 ## 开始使用
 
-当前版本为 **0.4.0**。已在 Windows 11 x64 上验证，界面为简体中文。
+当前版本为 **0.4.1**。已在 Windows 11 x64 上验证，界面为简体中文。
 
 1. 在 **Releases** 中选择 Windows x64 的 `setup.exe` 安装包，或下载 `YYMarkdownReader-win64.zip` 完整解压。只有源码时，请按[构建指南](docs/build.md)编译。
 2. 从开始菜单启动，或运行解压后的 `YYMarkdownReader.exe`。拖入 UTF-8 编码的 Markdown 文件，或按 `Ctrl+O` 打开。
@@ -28,7 +28,7 @@ YY Markdown阅读器是一款原生桌面 Markdown 阅读与编辑器。可以�
 - **保存**保留 UTF-8 BOM 策略和常见换行格式。覆盖已打开的文件前会检查磁盘内容是否变化。混合换行将统一处理。
 - **渲染**使用 Qt 文本排版引擎。首次遇到公式或图表时按需加载 Rust 原生模块。本地图片仅从文档目录及其子目录读取。
 
-安装版支持在 Windows 设置中选择默认打开方式。更新时直接运行新版安装包。详见[安装、升级与使用指南](docs/usage.md)和[内存、CPU 测量及复现方法](docs/performance.md)。
+安装版需要管理员授权，默认安装到 `C:\Program Files\YY Markdown Reader`，供所有用户使用。从旧的个人安装版迁移时，请先卸载旧版。之后可直接运行新版安装包升级。详见[安装、升级与使用指南](docs/usage.md)和[内存、CPU 测量及复现方法](docs/performance.md)。
 
 ## 开发与反馈
 

@@ -34,11 +34,11 @@ git log --all --name-only --pretty=format: | Sort-Object -Unique
 仅发布源码时可以跳过本节。先按[构建指南](build.md)准备工具链和 Inno Setup。更新版本时只改 CMake 项目版本，使用三段十进制数字。程序和安装器的文件版本、产品版本以及“已安装的应用”会显示对应版本。
 
 ```powershell
-$build = "build/release-0.4.0"
-$out = "dist/release-0.4.0"
+$build = "build/release-0.4.1"
+$out = "dist/release-0.4.1"
 python scripts/build_windows.py --build-dir $build
 python scripts/package_windows.py --build-dir $build --output-dir $out
-$setup = Join-Path $out "YYMarkdownReader-0.4.0-windows-x64-setup.exe"
+$setup = Join-Path $out "YYMarkdownReader-0.4.1-windows-x64-setup.exe"
 (Get-Item -LiteralPath $setup).VersionInfo | Format-List FileVersion,ProductVersion
 $expected = ((Get-Content -LiteralPath "$setup.sha256" -Raw) -split "\s+")[0]
 if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
@@ -47,7 +47,7 @@ if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
 ```
 
 - [ ] 使用全新构建目录。构建脚本自动设置 [Rust 路径映射](https://doc.rust-lang.org/rustc/remap-source-paths.html)。打包时检查主程序和原生模块中的当前用户、工程和 Cargo 路径。仍需复查其他路径或编码，尤其是自定义工具链。
-- [ ] 在独立 Windows 测试环境中安装到含中文和空格的路径。检查开始菜单、桌面快捷方式和卸载项，确认未覆盖已有默认应用。通过“打开方式”打开四种 Markdown 扩展名，并验证[默认应用设置入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)。
+- [ ] 在独立 Windows 测试环境中验证首次安装的管理员授权、64 位 Program Files 默认目录和自定义中文路径。确认旧个人版会触发迁移提示。使用另一普通账户检查公共快捷方式、系统卸载项与个人设置，确认未覆盖已有默认应用。通过“打开方式”打开四种 Markdown 扩展名，并验证[默认应用设置入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)。
 - [ ] 打开文档后再次运行安装包，确认安装器提示先关闭应用。保存退出后从旧版升级，核对路径、个人设置、文件关联、快捷方式和版本号。同版本支持重新安装，低版本应拒绝覆盖。
 - [ ] 在没有开发工具的机器上断网运行，检查中文界面、图片、公式与 Mermaid。安装版和便携版共用部署清单，核对文档链接、截图和原生渲染库。
 - [ ] 卸载后检查应用及其注册、快捷方式均已移除，原有笔记和个人设置仍在。安装和卸载均不得改写系统的默认应用选择。
