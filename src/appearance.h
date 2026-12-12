@@ -14,11 +14,11 @@ enum class Glyph {
 };
 
 struct Appearance {
-    static constexpr int minPageWidth = 320, defaultPageWidth = 890, maxPageWidth = 8192;
+    static constexpr int minWidthPercent = 20, defaultWidthPercent = 80;
 
     QString sourceFamily, bodyFamily;
-    int sourceSize = 16, bodySize = 17, lineHeight = 132, pageWidth = defaultPageWidth;
-    bool fullWidth = false, lineNumbers = true;
+    int sourceSize = 16, bodySize = 17, lineHeight = 132, pageWidthPercent = defaultWidthPercent;
+    bool lineNumbers = true;
     QColor accent;
     QString background;
     QImage image;

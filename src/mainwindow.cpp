@@ -31,6 +31,7 @@
 #include <QStyleHints>
 #include <QTextBlock>
 #include <QToolButton>
+#include <QWidgetAction>
 
 namespace {
 class PaperSplitter final : public QSplitter {
@@ -161,6 +162,29 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     setMode(Mode(qBound(0, settings.value("mode", int(Split)).toInt(), int(Visual))));
     editor->document()->setModified(false);
     updateTitle();
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    // Older versions saved a pixel limit. Convert once after restoring the
+    // window layout, using the entire reading area even if split mode is open.
+    if (settings.contains("appearance/pageWidthPercent")
+        || (!settings.contains("appearance/pageWidth") && !settings.contains("appearance/fullWidth")))
+        return;
+    const int oldWidth = settings.value("appearance/pageWidth").toInt();
+    int percent = Appearance::defaultWidthPercent;
+    if (oldWidth >= 320 && oldWidth <= 8192 && oldWidth != 890 && splitter->width() > 0)
+        percent = qBound(Appearance::minWidthPercent, qRound(100.0 * oldWidth / splitter->width()), 100);
+    if (settings.value("appearance/fullWidth").toBool()) {
+        if (percent < 100)
+            settings.setValue("appearance/previousWidthPercent", percent);
+        percent = 100;
+    }
+    if (percent == colors.look.pageWidthPercent)
+        colors.look.writePageWidth(settings);
+    else
+        setPageWidth(percent);
 }
 
 void MainWindow::buildWindow()
@@ -347,10 +371,9 @@ void MainWindow::buildCommands(QHBoxLayout *row)
             return;
         const auto next = dialog.appearance();
         auto resized = colors.look;
-        resized.pageWidth = next.pageWidth;
-        resized.fullWidth = next.fullWidth;
+        resized.pageWidthPercent = next.pageWidthPercent;
         if (resized == next) {
-            setPageWidth(next.pageWidth, next.fullWidth);
+            setPageWidth(next.pageWidthPercent);
             return;
         }
         colors.look = next;
@@ -376,57 +399,69 @@ void MainWindow::buildWidthMenu(QHBoxLayout *row)
     widthButton->setToolTip("预览宽度\n拖动正文两侧可调整宽度");
     auto menu = new QMenu(widthButton);
     menuButton(widthButton, menu);
-    auto full = menu->addAction("铺满窗口");
-    full->setCheckable(true);
-    connect(full, &QAction::triggered, this, [this](bool on) { setPageWidth(colors.look.pageWidth, on); });
+    auto panel = new QWidget;
+    auto layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(12, 8, 12, 8);
+    layout->setSpacing(6);
+    auto title = new QLabel("预览宽度");
+    title->setObjectName("widthTitle");
+    auto control = new PageWidthControl;
+    title->setBuddy(control);
+    layout->addWidget(title);
+    layout->addWidget(control);
+    auto field = new QWidgetAction(menu);
+    field->setDefaultWidget(panel);
+    menu->addAction(field);
     menu->addSeparator();
-    const auto preset = [this, menu](const QString &name, int pixels) {
-        auto action = menu->addAction(name + "\t" + QString::number(pixels) + " px");
+    const auto preset = [this, menu](const QString &name, int percent) {
+        auto action = menu->addAction(name + "\t" + QString::number(percent) + "%");
         action->setCheckable(true);
-        action->setData(pixels);
-        connect(action, &QAction::triggered, this, [this, pixels] { setPageWidth(pixels); });
+        action->setData(percent);
+        connect(action, &QAction::triggered, this, [this, percent] {
+            if (percent == 100 && colors.look.pageWidthPercent == 100)
+                setPageWidth(settings.value("appearance/previousWidthPercent", Appearance::defaultWidthPercent).toInt());
+            else
+                setPageWidth(percent);
+        });
     };
-    preset("窄幅", 640);
-    preset("默认", Appearance::defaultPageWidth);
-    preset("宽幅", 1200);
-    auto custom = menu->addAction("自定义…");
-    custom->setCheckable(true);
-    connect(custom, &QAction::triggered, this, [this] {
-        const int pixels = Preferences::choosePageWidth(colors, this);
-        if (pixels)
-            setPageWidth(pixels);
+    preset("窄幅", 60);
+    preset("默认", Appearance::defaultWidthPercent);
+    preset("宽幅", 90);
+    preset("铺满窗口", 100);
+    const auto updateChecks = [menu](int percent) {
+        for (auto action : menu->actions())
+            if (action->isCheckable())
+                action->setChecked(action->data().toInt() == percent);
+    };
+    connect(menu, &QMenu::aboutToShow, this, [this, control, updateChecks] {
+        control->setTheme(colors);
+        control->setValue(colors.look.pageWidthPercent);
+        updateChecks(colors.look.pageWidthPercent);
     });
-    connect(menu, &QMenu::aboutToShow, this, [this, menu, full, custom] {
-        const auto &look = colors.look;
-        full->setChecked(look.fullWidth);
-        bool matched = false;
-        for (auto action : menu->actions()) {
-            if (!action->data().isValid())
-                continue;
-            const bool match = action->data().toInt() == look.pageWidth;
-            action->setChecked(match && !look.fullWidth);
-            matched |= match;
-        }
-        custom->setChecked(!matched && !look.fullWidth);
-        custom->setText(matched ? "自定义…" : QString("自定义…\t%1 px").arg(look.pageWidth));
+    connect(control, &PageWidthControl::dragging, preview, &Preview::showWidthGuide);
+    connect(control, &PageWidthControl::valueChanged, this, [this, updateChecks](int percent) {
+        setPageWidth(percent);
+        updateChecks(percent);
     });
-    connect(preview, &Preview::pageWidthRequested, this, [this](int pixels) { setPageWidth(pixels); });
+    connect(menu, &QMenu::aboutToHide, preview, &Preview::hideWidthGuide);
+    connect(preview, &Preview::pageWidthRequested, this, &MainWindow::setPageWidth);
 }
 
-void MainWindow::setPageWidth(int pixels, bool fullWidth)
+void MainWindow::setPageWidth(int percent)
 {
+    preview->hideWidthGuide();
+    percent = qBound(Appearance::minWidthPercent, percent, 100);
     auto &look = colors.look;
-    if (look.pageWidth == pixels && look.fullWidth == fullWidth)
+    if (look.pageWidthPercent == percent)
         return;
-    look.pageWidth = pixels;
-    look.fullWidth = fullWidth;
+    look.pageWidthPercent = percent;
     look.writePageWidth(settings);
     if (mode == Source)
         return;
     live->finishCell();
     // Reflow the existing preview without scrolling the source pane in response.
     const QScopedValueRollback<bool> guard(updating, true);
-    preview->setPageWidth(pixels, fullWidth);
+    preview->setPageWidth(percent);
 }
 
 void MainWindow::buildFormatBar(QHBoxLayout *row)
@@ -609,6 +644,7 @@ void MainWindow::buildSearch(QHBoxLayout *row)
     row->addWidget(hint);
     row->addSpacing(7);
     query = new QLineEdit;
+    query->setObjectName("searchText");
     query->setPlaceholderText("查找");
     query->setClearButtonEnabled(true);
     query->setFixedWidth(260);

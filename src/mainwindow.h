@@ -29,6 +29,7 @@ public:
     void setMode(Mode next);
 
 protected:
+    void showEvent(QShowEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -38,7 +39,7 @@ private:
     void buildWindow();
     void buildCommands(QHBoxLayout *row);
     void buildWidthMenu(QHBoxLayout *row);
-    void setPageWidth(int pixels, bool fullWidth = false);
+    void setPageWidth(int percent);
     void buildFormatBar(QHBoxLayout *row);
     void formatText(const std::function<void()> &operation, bool inlineText = false);
     void history(bool redo);

@@ -8,7 +8,7 @@ A native Markdown reader and editor built with C++20 and Qt 6 Widgets. It render
 
 ## Run on Windows
 
-Version 0.4.3 targets Windows 11 x64. The interface is in Simplified Chinese.
+Version 0.4.4 targets Windows 11 x64. The interface is in Simplified Chinese.
 
 The x64 installer requires administrator approval and installs for all users in `C:\Program Files\YY Markdown Reader` by default. Each account keeps its own preferences and choice of default Markdown app.
 
@@ -21,7 +21,7 @@ If you have the older per-user installation, uninstall it in Windows Settings fi
 | Ctrl+3 | Preview | Read without editing. |
 | Ctrl+4 | Live editing, experimental | Edit paragraphs, table cells and nested lists in place. Double-click rendered math or diagrams to edit their source. |
 
-Drag either edge of the rendered column to change its width. Double-click an edge to restore the 890 px default. The width button to the left of Search lets you fill the pane, pick a preset or enter a width from 320 to 8192 logical pixels. Preview, split and live editing share this preference.
+Click the width button to the left of Search to move the slider or enter a percentage from 20% to 100%. The column follows the available preview space when you resize the window, open the outline or move the split divider. You can also drag either edge of the column and double-click to restore the 80% default. Preview, split and live editing share this preference.
 
 Try the [editing sample](docs/editing.md) or [math and diagram sample](docs/graphics.md). Press `Ctrl+,` to change fonts, colors and the background. Live editing updates the underlying Markdown and shares its undo history. Switch to source mode for edits across paragraphs or table cells, link destinations and unsupported markup.
 

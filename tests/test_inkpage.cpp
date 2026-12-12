@@ -5,7 +5,6 @@
 #include "preview.h"
 #include "preferences.h"
 
-#include <QCheckBox>
 #include <QFile>
 #include <QFontComboBox>
 #include <QInputMethodEvent>
@@ -18,6 +17,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QScrollBar>
+#include <QSlider>
+#include <QSplitter>
 #include <QSyntaxHighlighter>
 #include <QTemporaryDir>
 #include <QTextTable>
@@ -405,7 +406,8 @@ private slots:
         QTRY_VERIFY(view->isVisible() && !edit->isVisible());
         QVERIFY(view->toPlainText().contains("Second"));
         QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier);
-        auto input = window.findChild<QLineEdit *>();
+        auto input = window.findChild<QLineEdit *>("searchText");
+        QVERIFY(input);
         QTRY_VERIFY(input->isVisible());
         QTest::keyClicks(input, "second");
         QCOMPARE(view->textCursor().selectedText(), "Second");
@@ -488,7 +490,6 @@ private slots:
     {
         QSettings settings;
         settings.setValue("theme", 2);
-        settings.setValue("appearance/pageWidth", 721);
         MainWindow window;
         window.resize(1440, 720);
         window.show();
@@ -498,57 +499,117 @@ private slots:
         auto button = window.findChild<QToolButton *>("previewWidth");
         QVERIFY(button && button->isVisible());
         auto menu = button->menu();
-        auto full = menu->actions().first();
-        auto custom = menu->actions().last();
         auto doc = view->document();
-        QCOMPARE(view->viewport()->width(), 721);
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.8));
         menu->popup(button->mapToGlobal(button->rect().bottomLeft()));
+        auto slider = menu->findChild<QSlider *>("pageWidthSlider");
+        auto input = menu->findChild<QSpinBox *>("pageWidthPercent");
+        QVERIFY(slider && input);
+        QTRY_VERIFY(slider->isVisible());
+        QCOMPARE(slider->value(), 80);
+        QCOMPARE(input->text(), "80%");
         capture(*menu, "width-menu");
-        QVERIFY(custom->isChecked());
-        menu->hide();
-        full->trigger();
-        QCOMPARE(view->viewport()->width(), view->width());
-        window.resize(1610, 680);
-        QCOMPARE(view->viewport()->width(), view->width());
-        QVERIFY(Appearance::read(settings).fullWidth);
-        QCOMPARE(Appearance::read(settings).pageWidth, 721);
-        MainWindow reopened;
-        reopened.resize(1410, 600);
-        reopened.setMode(MainWindow::Read);
-        reopened.show();
-        auto other = reopened.findChild<Preview *>();
-        QTRY_COMPARE(other->viewport()->width(), other->width());
-        reopened.hide();
-        full->trigger();
-        QCOMPARE(view->viewport()->width(), 721);
 
-        QTimer::singleShot(50, this, [] {
-            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog)
-                return;
-            dialog->findChild<QSpinBox *>()->setValue(1057);
-            capture(*dialog, "width-custom");
-            dialog->accept();
-        });
-        custom->trigger();
-        QCOMPARE(view->viewport()->width(), 1057);
-        QCOMPARE(Appearance::read(settings).pageWidth, 1057);
-        window.resize(780, 530);
-        QCOMPARE(view->viewport()->width(), view->width());
-        window.resize(1500, 640);
-        QCOMPARE(view->viewport()->width(), 1057);
+        // Move the actual thumb from its left stop. Guides follow the drag,
+        // while persistence and document layout wait for release.
+        slider->setValue(slider->minimum());
+        const int before = view->viewport()->width();
+        QTest::mousePress(slider, Qt::LeftButton, {}, QPoint(8, slider->height() / 2));
+        QVERIFY(slider->isSliderDown());
+        QTest::mouseMove(slider, slider->rect().center());
+        QVERIFY(slider->value() > slider->minimum());
+        QCOMPARE(input->value(), slider->value());
+        auto guide = view->findChild<QLabel *>("widthLabel");
+        QVERIFY(guide->isVisible());
+        QCOMPARE(guide->text(), input->text());
+        QCOMPARE(view->viewport()->width(), before);
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, slider->minimum());
+        QTest::mouseRelease(slider, Qt::LeftButton, {}, slider->rect().center());
+        QVERIFY(!guide->isVisible());
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, slider->value());
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * slider->value() / 100.0));
+        input->setFocus();
+        input->selectAll();
+        QTest::keyClicks(input, "73");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(slider->value(), 73);
+        menu->hide();
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, 73);
+
+        for (int width : {780, 2060, 1100, 1501, 780, 1501}) {
+            window.resize(width, 640);
+            QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.73));
+            QVERIFY(qAbs(view->viewport()->geometry().center().x() - view->rect().center().x()) <= 1);
+        }
         QCOMPARE(view->document(), doc);
         QVERIFY(!window.isWindowModified());
+        QTest::keyClick(view, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(window.findChild<QListWidget *>()->isVisible());
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.73));
+        QTest::keyClick(view, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
         window.setMode(MainWindow::Source);
         QVERIFY(!button->isVisible());
         window.setMode(MainWindow::Split);
         QVERIFY(button->isVisible());
-        for (auto action : menu->actions())
-            if (action->data().toInt() == 640)
-                action->trigger();
-        QCOMPARE(view->viewport()->width(), 640);
+        auto splitter = window.findChild<QSplitter *>();
+        splitter->setSizes({900, 500});
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.73));
+        splitter->setSizes({420, 980});
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.73));
         window.setMode(MainWindow::Visual);
-        QCOMPARE(view->viewport()->width(), 640);
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.73));
+
+        MainWindow reopened;
+        reopened.resize(1020, 600);
+        reopened.setMode(MainWindow::Read);
+        reopened.show();
+        auto other = reopened.findChild<Preview *>();
+        QTRY_COMPARE(other->viewport()->width(), qRound(other->width() * 0.73));
+        menu->actions().last()->trigger();
+        QCOMPARE(view->viewport()->width(), view->width());
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, 100);
+        menu->actions().last()->trigger();
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, 73);
+    }
+
+    void legacyPreviewWidth()
+    {
+        QSettings settings;
+        settings.setValue("appearance/pageWidth", 721);
+        MainWindow window;
+        window.resize(1440, 720);
+        window.show();
+        const int expected = qRound(72100.0 / window.findChild<QSplitter *>()->width());
+        QCOMPARE(settings.value("appearance/pageWidthPercent").toInt(), expected);
+        window.hide();
+        window.resize(1100, 640);
+        window.show();
+        window.setMode(MainWindow::Read);
+        auto view = window.findChild<Preview *>();
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * expected / 100.0));
+        settings.remove("appearance/pageWidthPercent");
+        settings.setValue("appearance/fullWidth", true);
+        MainWindow full;
+        full.resize(1440, 720);
+        full.show();
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, 100);
+        full.findChild<QToolButton *>("previewWidth")->menu()->actions().last()->trigger();
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, expected);
+    }
+
+    void narrowPreviewWidth()
+    {
+        Preview view;
+        view.resize(960, 480);
+        view.show();
+        view.setPageWidth(20);
+        QCOMPARE(view.viewport()->width(), 192);
+        view.resize(240, 480);
+        QCOMPARE(view.viewport()->width(), 120);
+        view.resize(95, 480);
+        QCOMPARE(view.viewport()->width(), view.width());
+        view.resize(1200, 480);
+        QCOMPARE(view.viewport()->width(), 240);
     }
 
     void previewWidthReflow()
@@ -564,10 +625,11 @@ private slots:
         auto view = window.findChild<Preview *>();
         auto edit = window.findChild<Editor *>();
         auto menu = window.findChild<QToolButton *>("previewWidth")->menu();
-        auto full = menu->actions().first();
+        auto full = menu->actions().last();
         auto doc = view->document();
         auto bar = view->verticalScrollBar();
         QTRY_VERIFY(bar->maximum() > 2000);
+        QTRY_COMPARE(view->viewport()->width(), qRound((view->width() - bar->width()) * 0.8));
         bar->setValue(bar->maximum() / 2);
         const auto anchor = view->cursorForPosition({0, 0});
         const int y = view->cursorRect(anchor).top();
@@ -582,11 +644,11 @@ private slots:
         sourceBar->setValue(sourceBar->maximum() / 3);
         const int line = sourceBar->value();
         for (auto action : menu->actions())
-            if (action->data().toInt() == 640)
+            if (action->data().toInt() == 60)
                 action->trigger();
         QCOMPARE(sourceBar->value(), line);
         QCOMPARE(doc, view->document());
-        QVERIFY(!Appearance::read(QSettings()).fullWidth);
+        QCOMPARE(Appearance::read(QSettings()).pageWidthPercent, 60);
     }
 
     void dragPreviewWidth()
@@ -614,19 +676,19 @@ private slots:
             QTest::mousePress(grip, Qt::LeftButton, {}, center);
             QTest::mouseMove(grip, grip->mapFromGlobal(target));
             QVERIFY(label->isVisible());
-            QCOMPARE(label->text(), QString::number(expected) + " px");
+            QCOMPARE(label->text(), QString::number(expected) + "%");
             QCOMPARE(view->viewport()->width(), before);
             if (dx > 0)
                 capture(window, "width-drag");
             QTest::mouseRelease(grip, Qt::LeftButton, {}, grip->mapFromGlobal(target));
             QVERIFY(!label->isVisible());
-            QCOMPARE(view->viewport()->width(), expected);
-            QCOMPARE(Appearance::read(QSettings()).pageWidth, expected);
+            QCOMPARE(view->viewport()->width(), qRound(view->width() * expected / 100.0));
+            QCOMPARE(Appearance::read(QSettings()).pageWidthPercent, expected);
         };
-        drag(left, -70, 1030);
-        drag(right, 65, 1160);
+        drag(left, -70, 90);
+        drag(right, 34, 95);
         QTest::mouseDClick(right, Qt::LeftButton);
-        QCOMPARE(view->viewport()->width(), 890);
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.8));
         QCOMPARE(view->document(), doc);
         QCOMPARE(view->textCursor().selectedText(), "测试文字");
         QTest::mousePress(left, Qt::LeftButton);
@@ -636,7 +698,7 @@ private slots:
         QApplication::sendEvent(left, &cancel);
         QTest::mouseRelease(left, Qt::LeftButton);
         QVERIFY(!label->isVisible());
-        QCOMPARE(view->viewport()->width(), 890);
+        QCOMPARE(view->viewport()->width(), qRound(view->width() * 0.8));
         QCOMPARE(edit->source(), source);
         QVERIFY(edit->document()->isModified());
         edit->undo();
@@ -656,7 +718,7 @@ private slots:
             QVERIFY(grip && grip->isVisible());
             QVERIFY(!grip->geometry().intersects(view.viewport()->geometry()));
         }
-        view.setPageWidth(890, true);
+        view.setPageWidth(100);
         QTRY_VERIFY(!view.findChild<QWidget *>("rightWidthGrip")->isVisible());
         view.render("正文", {}, Colors(), 100);
         QTRY_VERIFY(view.findChild<QWidget *>("rightWidthGrip")->isVisible());
@@ -668,8 +730,7 @@ private slots:
         settings.setValue("theme", 1);
         const auto defaults = Appearance::read(settings);
         QCOMPARE(defaults.bodySize, 17);
-        QCOMPARE(defaults.pageWidth, 890);
-        QVERIFY(!defaults.fullWidth);
+        QCOMPARE(defaults.pageWidthPercent, 80);
         QCOMPARE(defaults.sourceSize, 16);
         QCOMPARE(Colors(false, defaults).accent, QColor("#0067b8"));
         Appearance custom;
@@ -678,7 +739,7 @@ private slots:
         custom.sourceSize = 19;
         custom.bodySize = 21;
         custom.lineHeight = 155;
-        custom.pageWidth = 720;
+        custom.pageWidthPercent = 72;
         custom.lineNumbers = false;
         custom.accent = QColor("#9550b8");
         custom.opacity = 24;
@@ -699,7 +760,7 @@ private slots:
         auto loaded = Appearance::read(settings);
         QCOMPARE(loaded.accent, custom.accent);
         QCOMPARE(loaded.lineHeight, custom.lineHeight);
-        QCOMPARE(loaded.pageWidth, custom.pageWidth);
+        QCOMPARE(loaded.pageWidthPercent, custom.pageWidthPercent);
         QCOMPARE(loaded.background, path);
         QVERIFY(!loaded.lineNumbers);
         QVERIFY(!loaded.image.isNull());
@@ -724,13 +785,13 @@ private slots:
             if (!dialog)
                 return;
             capture(*dialog, "preferences");
-            dialog->findChild<QCheckBox *>("fullWidth")->setChecked(true);
+            dialog->findChild<QSlider *>("pageWidthSlider")->setValue(95);
             dialog->findChild<QSpinBox *>("bodySize")->setValue(29);
             dialog->reject();
         });
         QTest::keyClick(edit, Qt::Key_Comma, Qt::ControlModifier);
         QCOMPARE(Appearance::read(settings).bodySize, 21);
-        QVERIFY(!Appearance::read(settings).fullWidth);
+        QCOMPARE(Appearance::read(settings).pageWidthPercent, 72);
         window.activateWindow();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         QTimer::singleShot(80, this, [&] {
@@ -752,15 +813,14 @@ private slots:
         QVERIFY(!window.isWindowModified());
         Preferences dark(Colors(true), nullptr);
         dark.show();
-        auto width = dark.findChild<QSpinBox *>("pageWidth");
-        width->setValue(3000);
-        auto full = dark.findChild<QCheckBox *>("fullWidth");
-        full->setChecked(true);
-        QVERIFY(!width->isEnabled() && dark.appearance().fullWidth);
+        auto width = dark.findChild<QSpinBox *>("pageWidthPercent");
+        auto slider = dark.findChild<QSlider *>("pageWidthSlider");
+        width->setValue(65);
+        QCOMPARE(slider->value(), 65);
+        slider->setValue(87);
+        QCOMPARE(width->text(), "87%");
+        QCOMPARE(dark.appearance().pageWidthPercent, 87);
         capture(dark, "preferences-dark");
-        full->setChecked(false);
-        QVERIFY(width->isEnabled());
-        QCOMPARE(dark.appearance().pageWidth, 3000);
     }
 
     void visualEditing()

@@ -28,8 +28,7 @@ Appearance Appearance::read(const QSettings &settings)
     look.sourceSize = number("sourceSize", look.sourceSize, 11, 36);
     look.bodySize = number("bodySize", look.bodySize, 11, 36);
     look.lineHeight = number("lineHeight", look.lineHeight, 100, 220);
-    look.pageWidth = number("pageWidth", look.pageWidth, minPageWidth, maxPageWidth);
-    look.fullWidth = settings.value("appearance/fullWidth", false).toBool();
+    look.pageWidthPercent = number("pageWidthPercent", look.pageWidthPercent, minWidthPercent, 100);
     look.lineNumbers = settings.value("appearance/lineNumbers", true).toBool();
     look.accent = QColor(settings.value("appearance/accent").toString());
     look.opacity = number("opacity", look.opacity, 0, 80);
@@ -40,8 +39,9 @@ Appearance Appearance::read(const QSettings &settings)
 
 void Appearance::writePageWidth(QSettings &settings) const
 {
-    settings.setValue("appearance/pageWidth", pageWidth);
-    settings.setValue("appearance/fullWidth", fullWidth);
+    if (pageWidthPercent < 100)
+        settings.setValue("appearance/previousWidthPercent", pageWidthPercent);
+    settings.setValue("appearance/pageWidthPercent", pageWidthPercent);
 }
 
 void Appearance::write(QSettings &settings) const
@@ -186,6 +186,7 @@ QString Colors::styleSheet() const
         QFrame#modes QToolButton:hover { background: %1; }
         QFrame#modes QToolButton:checked { background: %2; color: %7; border-color: %3; }
         QLabel#status, QLabel#empty, QLabel#hint { color: %9; background: transparent; }
+        QLabel#widthTitle { color: %5; font-weight: 600; }
         QLabel#widthLabel { color: %7; background: %6; border: 1px solid %7; border-radius: 6px; padding: 4px 10px; }
         QPlainTextEdit, QTextBrowser, QListWidget { border: 0; background: %2; color: %5; }
         QListWidget { outline: none; }

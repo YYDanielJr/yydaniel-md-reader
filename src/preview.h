@@ -20,13 +20,15 @@ public:
     void release();
     bool isRendering() const { return graphics.busy(); }
     void showHeading(int index);
-    void setPageWidth(int pixels, bool fullWidth);
+    void setPageWidth(int percent);
+    void showWidthGuide(int percent);
+    void hideWidthGuide();
 
 signals:
     void openRequested(const QString &path);
     void graphicsReady();
     void compositionFinished();
-    void pageWidthRequested(int pixels);
+    void pageWidthRequested(int percent);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -37,6 +39,8 @@ private:
     class WidthGrip;
     WidthGrip *leftGrip, *rightGrip;
     QLabel *widthLabel;
+    int availableWidth() const;
+    int columnWidth(int percent) const;
     void positionGrips(int pixels);
     void updateMargins();
     void replaceDocument(QTextDocument *next);

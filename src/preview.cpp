@@ -233,8 +233,7 @@ protected:
         if (start && (event->type() == QEvent::UngrabMouse || event->type() == QEvent::WindowDeactivate
                       || event->type() == QEvent::Hide)) {
             start = 0;
-            view->widthLabel->hide();
-            view->updateMargins();
+            view->hideWidthGuide();
         }
         return QWidget::event(event);
     }
@@ -258,49 +257,42 @@ protected:
         if (event->button() != Qt::LeftButton)
             return;
         origin = event->globalPosition().toPoint().x();
-        start = view->width() - view->viewportMargins().left() - view->viewportMargins().right();
+        start = view->viewport()->width();
     }
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
         if (!start || !event->buttons().testFlag(Qt::LeftButton))
             return;
-        const int pixels = draggedWidth(event);
-        auto label = view->widthLabel;
-        label->setText(QString::number(pixels) + " px");
-        label->adjustSize();
-        label->move((view->width() - label->width()) / 2, 12);
-        label->show();
-        view->positionGrips(pixels);
+        view->showWidthGuide(draggedPercent(event));
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
         if (!start || event->button() != Qt::LeftButton)
             return;
-        const int pixels = draggedWidth(event);
-        const bool changed = pixels != start;
+        const int percent = draggedPercent(event);
         start = 0;
-        view->widthLabel->hide();
-        if (changed)
-            emit view->pageWidthRequested(pixels);
-        view->updateMargins();
+        view->hideWidthGuide();
+        if (percent != view->colors.look.pageWidthPercent)
+            emit view->pageWidthRequested(percent);
     }
 
     void mouseDoubleClickEvent(QMouseEvent *event) override
     {
         if (event->button() == Qt::LeftButton)
-            emit view->pageWidthRequested(Appearance::defaultPageWidth);
+            emit view->pageWidthRequested(Appearance::defaultWidthPercent);
     }
 
 private:
-    int draggedWidth(QMouseEvent *event) const
+    int draggedPercent(QMouseEvent *event) const
     {
         const int delta = event->globalPosition().toPoint().x() - origin;
-        if (!delta || view->width() <= Appearance::minPageWidth)
-            return start;
-        return qBound(Appearance::minPageWidth, start + 2 * direction * delta,
-                      qMin(view->width(), Appearance::maxPageWidth));
+        const int available = view->availableWidth();
+        if (!delta || !available)
+            return view->colors.look.pageWidthPercent;
+        const int percent = qRound(100.0 * (start + 2 * direction * delta) / available);
+        return qBound(Appearance::minWidthPercent, percent, 100);
     }
 
     Preview *view;
@@ -418,10 +410,41 @@ void Preview::showHeading(int index)
     }
 }
 
-void Preview::setPageWidth(int pixels, bool fullWidth)
+int Preview::availableWidth() const
 {
-    colors.look.pageWidth = pixels;
-    colors.look.fullWidth = fullWidth;
+    // Include our own gutters, but exclude the vertical scroll bar. Basing the
+    // next width on the reduced viewport alone would shrink it on every resize.
+    const auto margins = viewportMargins();
+    return qMin(width(), viewport()->width() + margins.left() + margins.right());
+}
+
+int Preview::columnWidth(int percent) const
+{
+    const int available = availableWidth();
+    // Leave space for text inside the document padding in a narrow split pane.
+    return qMin(available, qMax(120, qRound(available * percent / 100.0)));
+}
+
+void Preview::showWidthGuide(int percent)
+{
+    widthLabel->setText(QString::number(percent) + "%");
+    widthLabel->adjustSize();
+    widthLabel->move((width() - widthLabel->width()) / 2, 12);
+    widthLabel->show();
+    positionGrips(columnWidth(percent));
+}
+
+void Preview::hideWidthGuide()
+{
+    if (widthLabel->isHidden())
+        return;
+    widthLabel->hide();
+    updateMargins();
+}
+
+void Preview::setPageWidth(int percent)
+{
+    colors.look.pageWidthPercent = percent;
     // Anchor the first visible line without changing the selection or caret.
     auto bar = verticalScrollBar();
     const auto anchor = cursorForPosition({0, 0});
@@ -435,7 +458,7 @@ void Preview::positionGrips(int pixels)
 {
     constexpr int gripWidth = 16;
     const auto area = viewport()->geometry().marginsAdded(viewportMargins());
-    const int spare = qMax(0, width() - pixels);
+    const int spare = qMax(0, area.width() - pixels);
     // Normally use the document's 26 px padding. When content scrolls
     // horizontally, keep the grips outside the viewport so cells stay editable.
     const bool overflow = horizontalScrollBar()->isVisibleTo(this);
@@ -444,19 +467,21 @@ void Preview::positionGrips(int pixels)
     leftGrip->setGeometry(area.left() + spare / 2 + inset, area.top(), gripWidth, area.height());
     rightGrip->setGeometry(area.right() + 1 - (spare - spare / 2) - inset - gripWidth,
                            area.top(), gripWidth, area.height());
+    const bool visible = room && columnWidth(Appearance::minWidthPercent) < area.width();
     for (auto grip : {leftGrip, rightGrip}) {
-        grip->setVisible(room && width() > Appearance::minPageWidth);
+        grip->setVisible(visible);
         grip->update();
     }
 }
 
 void Preview::updateMargins()
 {
-    const int spare = colors.look.fullWidth ? 0 : qMax(0, width() - colors.look.pageWidth);
+    const int pixels = columnWidth(colors.look.pageWidthPercent);
+    const int spare = availableWidth() - pixels;
     const QMargins margins(spare / 2, 0, spare - spare / 2, 0);
     if (viewportMargins() != margins)
         setViewportMargins(margins);
-    positionGrips(width() - spare);
+    positionGrips(pixels);
 }
 
 void Preview::resizeEvent(QResizeEvent *event)

@@ -101,38 +101,49 @@ QString preferencesStyle(const Colors &colors)
 }
 }
 
-int Preferences::choosePageWidth(const Colors &colors, QWidget *parent)
+PageWidthControl::PageWidthControl(QWidget *parent) : QWidget(parent)
 {
-    QDialog dialog(parent);
-    dialog.setWindowTitle("预览宽度");
-    dialog.setWindowFlag(Qt::WindowContextHelpButtonHint, false);
-    dialog.setStyleSheet(preferencesStyle(colors));
-    auto layout = new QGridLayout(&dialog);
-    layout->setContentsMargins(20, 18, 20, 18);
+    auto layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(14);
-    auto label = new QLabel(QString("宽度（%1 到 %2 像素）")
-                            .arg(Appearance::minPageWidth).arg(Appearance::maxPageWidth));
-    auto input = new Picker<QSpinBox>;
-    input->setAccessibleName("预览宽度");
-    input->setRange(Appearance::minPageWidth, Appearance::maxPageWidth);
-    input->setSuffix(" px");
-    input->setValue(colors.look.pageWidth);
-    input->setMinimumWidth(110);
-    input->selectAll();
-    label->setBuddy(input);
-    layout->addWidget(label, 0, 0, 1, 2);
-    layout->addWidget(input, 0, 2);
-    auto cancel = new QPushButton("取消");
-    auto apply = new QPushButton("确定");
-    cancel->setMinimumWidth(80);
-    apply->setObjectName("apply");
-    apply->setDefault(true);
-    layout->setColumnStretch(0, 1);
-    layout->addWidget(cancel, 1, 1);
-    layout->addWidget(apply, 1, 2);
-    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    connect(apply, &QPushButton::clicked, &dialog, &QDialog::accept);
-    return dialog.exec() == QDialog::Accepted ? input->value() : 0;
+    slider = new QSlider(Qt::Horizontal);
+    slider->setObjectName("pageWidthSlider");
+    slider->setAccessibleName("预览宽度");
+    slider->setRange(Appearance::minWidthPercent, 100);
+    slider->setPageStep(5);
+    slider->setMinimumWidth(145);
+    input = new Picker<QSpinBox>;
+    input->setObjectName("pageWidthPercent");
+    input->setAccessibleName("预览宽度百分比");
+    input->setRange(slider->minimum(), slider->maximum());
+    input->setKeyboardTracking(false);
+    input->setSuffix("%");
+    input->setFixedWidth(88);
+    layout->addWidget(slider, 1);
+    layout->addWidget(input);
+    setFocusProxy(slider);
+    connect(input, &QSpinBox::valueChanged, slider, &QSlider::setValue);
+    connect(slider, &QSlider::valueChanged, this, [this](int percent) {
+        const QSignalBlocker guard(input);
+        input->setValue(percent);
+        if (slider->isSliderDown())
+            emit dragging(percent);
+        else
+            emit valueChanged(percent);
+    });
+    connect(slider, &QSlider::sliderReleased, this, [this] { emit valueChanged(slider->value()); });
+}
+
+void PageWidthControl::setValue(int percent)
+{
+    const QSignalBlocker blockSlider(slider), blockInput(input);
+    slider->setValue(percent);
+    input->setValue(percent);
+}
+
+void PageWidthControl::setTheme(const Colors &colors)
+{
+    setStyleSheet(preferencesStyle(colors));
 }
 
 Preferences::Preferences(const Colors &colors, QWidget *parent)
@@ -192,22 +203,16 @@ Preferences::Preferences(const Colors &colors, QWidget *parent)
     auto body = fontField(0, "正文字体", draft.bodyFamily, bodySize);
     auto source = fontField(1, "源码字体", draft.sourceFamily, sourceSize);
     auto height = spin("lineHeight", 100, 220, draft.lineHeight, "%");
-    auto width = spin("pageWidth", Appearance::minPageWidth, Appearance::maxPageWidth, draft.pageWidth);
-    width->setSingleStep(20);
     label(2, "正文行高", height);
     grid->addWidget(height, 2, 1);
-    grid->addWidget(new QLabel("预览宽度"), 2, 2);
-    grid->addWidget(width, 2, 3);
-    width->setAccessibleName("预览宽度");
     auto numbers = new QCheckBox("显示源码行号");
-    grid->addWidget(numbers, 3, 1);
+    grid->addWidget(numbers, 2, 2, 1, 2);
     connect(numbers, &QCheckBox::toggled, this, [this](bool on) { draft.lineNumbers = on; });
-    auto full = new QCheckBox("铺满窗口");
-    full->setObjectName("fullWidth");
-    grid->addWidget(full, 3, 2, 1, 2);
-    connect(full, &QCheckBox::toggled, this, [this, width](bool on) {
-        draft.fullWidth = on;
-        width->setDisabled(on);
+    auto width = new PageWidthControl;
+    label(3, "预览宽度", width);
+    grid->addWidget(width, 3, 1, 1, 3);
+    connect(width, &PageWidthControl::valueChanged, this, [this](int percent) {
+        draft.pageWidthPercent = percent;
     });
 
     auto accents = new QHBoxLayout;
@@ -335,8 +340,7 @@ Preferences::Preferences(const Colors &colors, QWidget *parent)
         bodySize->setValue(draft.bodySize);
         sourceSize->setValue(draft.sourceSize);
         height->setValue(draft.lineHeight);
-        width->setValue(draft.pageWidth);
-        full->setChecked(draft.fullWidth);
+        width->setValue(draft.pageWidthPercent);
         opacity->setValue(draft.opacity);
         placement->setCurrentIndex(draft.placement);
         numbers->setChecked(draft.lineNumbers);
