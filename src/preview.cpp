@@ -1,0 +1,271 @@
+#include "preview.h"
+
+#include <QAbstractTextDocumentLayout>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QPainter>
+#include <QPointer>
+#include <QScrollBar>
+#include <QTextBlock>
+#include <QTextTable>
+
+namespace {
+// Return a valid placeholder for rejected images so Qt never retries the raw URL.
+class MarkdownDocument final : public QTextDocument {
+public:
+    MarkdownDocument(const QString &directory, QObject *parent)
+        : QTextDocument(parent), root(directory)
+    {
+        setUndoRedoEnabled(false);
+        if (!root.isEmpty())
+            setBaseUrl(QUrl::fromLocalFile(QDir(root).absolutePath() + "/"));
+    }
+
+protected:
+    QVariant loadResource(int type, const QUrl &url) override
+    {
+        const auto path = QDir::fromNativeSeparators(url.toLocalFile());
+        if (type == ImageResource && !root.isEmpty() && url.isLocalFile()
+            && url.host().isEmpty() && !path.startsWith("//") && remaining > 0) {
+            QFileInfo file(path);
+            const auto canonical = file.canonicalFilePath();
+            const auto relative = QDir(root).relativeFilePath(canonical);
+            if (!canonical.isEmpty() && file.isFile() && !relative.startsWith("../")
+                && !QDir::isAbsolutePath(relative)) {
+                QImageReader reader(canonical);
+                const auto size = reader.size();
+                if (size.isValid() && !size.isEmpty() && qint64(size.width()) * size.height() <= 32000000) {
+                    reader.setAutoTransform(true);
+                    if (size.width() > 1600 || size.height() > 1600)
+                        reader.setScaledSize(size.scaled(1600, 1600, Qt::KeepAspectRatio));
+                    QImage image = reader.read();
+                    if (!image.isNull() && image.sizeInBytes() <= remaining) {
+                        remaining -= image.sizeInBytes();
+                        // Layout and painting request the same URL. Charge it only once.
+                        addResource(type, url, image);
+                        return image;
+                    }
+                }
+            }
+        }
+        static const QImage missing = glyph(Glyph::Image, QColor("#909aaa")).pixmap(18).toImage();
+        addResource(type, url, missing);
+        return missing;
+    }
+
+private:
+    QString root;
+    qsizetype remaining = 24 * 1024 * 1024;
+};
+
+void styleTable(QTextTable *table, const Colors &colors)
+{
+    auto format = table->format();
+    format.setBorder(1);
+    format.setBorderBrush(colors.edge);
+    format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+    format.setBorderCollapse(true);
+    format.setCellPadding(7);
+    format.setCellSpacing(0);
+    format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+    table->setFormat(format);
+    for (int col = 0; col < table->columns(); ++col) {
+        auto cell = table->cellAt(0, col);
+        auto header = cell.format();
+        header.setBackground(colors.code);
+        header.setFontWeight(QFont::DemiBold);
+        cell.setFormat(header);
+    }
+}
+
+void styleBlocks(QTextDocument *doc, const Colors &colors, int pixels)
+{
+    const auto fixed = codeFont(pixels - 1);
+    QTextCursor cursor(doc);
+    cursor.beginEditBlock();
+    for (auto *frame : doc->rootFrame()->childFrames()) {
+        if (auto table = qobject_cast<QTextTable *>(frame))
+            styleTable(table, colors);
+    }
+    const bool compact = doc->blockCount() > 6000 || doc->characterCount() > 300000;
+    for (auto block = doc->begin(); block.isValid(); block = block.next()) {
+        auto fmt = block.blockFormat();
+        const int level = fmt.headingLevel();
+        const bool quote = fmt.intProperty(QTextFormat::BlockQuoteLevel) > 0;
+        const bool code = fmt.hasProperty(QTextFormat::BlockCodeFence)
+            || fmt.hasProperty(QTextFormat::BlockCodeLanguage);
+        const bool containsImage = block.text().contains(QChar::ObjectReplacementCharacter);
+        if (compact && !level && !code && !quote && !containsImage)
+            continue;
+        cursor.setPosition(block.position());
+        const bool list = block.textList();
+        const bool inTable = cursor.currentTable();
+        fmt.setLineHeight(code || containsImage ? 100 : inTable ? 110 : level ? 118 : 132,
+                          QTextBlockFormat::ProportionalHeight);
+        fmt.setTopMargin(block.position() == 0 || inTable ? 0 : level ? 20 : code ? 0 : list ? 2 : 9);
+        fmt.setBottomMargin(inTable || code ? 0 : list ? 3 : 8);
+        if (quote) {
+            fmt.setLeftMargin(18);
+            fmt.setIndent(0);
+        }
+        if (code) {
+            fmt.setLeftMargin(12);
+            fmt.setRightMargin(12);
+            fmt.setBackground(colors.code);
+            fmt.setNonBreakableLines(false);
+        }
+        cursor.setBlockFormat(fmt);
+        if (quote || code) {
+            QTextCharFormat chars;
+            if (quote)
+                chars.setForeground(colors.muted);
+            if (code) {
+                chars.setFontFamilies(fixed.families());
+                chars.setProperty(QTextFormat::FontPixelSize, fixed.pixelSize());
+                chars.setForeground(colors.green);
+            }
+            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            cursor.mergeCharFormat(chars);
+        }
+        if (code)
+            continue;
+
+        // Formatting can merge adjacent fragments. Collect ranges before editing them.
+        struct Span { int position, length; QTextCharFormat style; };
+        QList<Span> spans;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto part = it.fragment();
+            const auto format = part.charFormat();
+            auto style = format;
+            if (level) {
+                constexpr double scales[] = {1, 1.92, 1.42, 1.24, 1.12, 1.05, 1};
+                style.clearProperty(QTextFormat::FontSizeAdjustment);
+                style.clearProperty(QTextFormat::FontPointSize);
+                style.setProperty(QTextFormat::FontPixelSize, qRound(pixels * scales[qBound(1, level, 6)]));
+                style.setFontWeight(QFont::Bold);
+            }
+            if (format.isImageFormat()) {
+                style.setProperty(QTextFormat::ImageMaxWidth,
+                                  QTextLength(QTextLength::PercentageLength, 100));
+            } else if (format.isAnchor()) {
+                style.setForeground(colors.accent);
+                style.setFontUnderline(true);
+            } else if (format.fontFixedPitch()) {
+                style.setBackground(colors.code);
+                style.setForeground(colors.green);
+                style.setFontFamilies(fixed.families());
+            } else if (!level) {
+                continue;
+            }
+            spans.append({part.position(), part.length(), style});
+        }
+        for (const auto &span : spans) {
+            cursor.setPosition(span.position);
+            cursor.setPosition(span.position + span.length, QTextCursor::KeepAnchor);
+            cursor.setCharFormat(span.style);
+        }
+    }
+    cursor.endEditBlock();
+}
+}
+
+Preview::Preview(QWidget *parent) : QTextBrowser(parent)
+{
+    setFrameShape(QFrame::NoFrame);
+    setOpenLinks(false);
+    setOpenExternalLinks(false);
+    setAcceptDrops(false);
+    setPlaceholderText(QStringLiteral("预览"));
+    connect(this, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
+        if (url.scheme() == "https" || url.scheme() == "http") {
+            QDesktopServices::openUrl(url);
+        } else if (url.hasFragment() && (url.path().isEmpty() || url.path() == document()->baseUrl().path())) {
+            const auto target = url.fragment(QUrl::FullyDecoded).toLower();
+            for (auto block = document()->begin(); block.isValid(); block = block.next()) {
+                if (block.blockFormat().headingLevel()
+                    && block.text().toLower().replace(' ', '-') == target) {
+                    jumpTo(block);
+                    break;
+                }
+            }
+        } else if (url.isLocalFile() && url.host().isEmpty()) {
+            const QFileInfo file(url.toLocalFile());
+            const auto ext = file.suffix().toLower();
+            if (ext == "md" || ext == "markdown" || ext == "txt")
+                emit openRequested(file.absoluteFilePath());
+        }
+    });
+}
+
+void Preview::render(const QString &source, const QString &directory, const Colors &theme, int zoom)
+{
+    colors = theme;
+    auto doc = new MarkdownDocument(directory, this);
+    doc->setLayoutEnabled(false);
+    const int pixels = qRound(17 * zoom / 100.);
+    doc->setDefaultFont(uiFont(pixels));
+    doc->setDocumentMargin(26);
+    doc->setIndentWidth(26);
+    const QTextDocument::MarkdownFeatures dialect = QTextDocument::MarkdownDialectGitHub;
+    doc->setMarkdown(source, dialect | QTextDocument::MarkdownNoHTML);
+    styleBlocks(doc, theme, pixels);
+    doc->setModified(false);
+    doc->setLayoutEnabled(true);
+    replaceDocument(doc);
+}
+
+void Preview::replaceDocument(QTextDocument *next)
+{
+    // QTextEdit owns its initial document, but not documents supplied by callers.
+    QPointer<QTextDocument> old = document();
+    setDocument(next);
+    if (old && old->parent() == this)
+        delete old;
+}
+
+void Preview::release()
+{
+    replaceDocument(new QTextDocument(this));
+}
+
+void Preview::jumpTo(const QTextBlock &block)
+{
+    setTextCursor(QTextCursor(block));
+    const auto top = document()->documentLayout()->blockBoundingRect(block).top();
+    verticalScrollBar()->setValue(qRound(top) - 20);
+}
+
+void Preview::showHeading(int index)
+{
+    for (auto block = document()->begin(); block.isValid(); block = block.next()) {
+        if (block.blockFormat().headingLevel() && index-- == 0) {
+            jumpTo(block);
+            return;
+        }
+    }
+}
+
+void Preview::resizeEvent(QResizeEvent *event)
+{
+    const int side = qMax(0, (width() - 890) / 2);
+    if (viewportMargins().left() != side)
+        setViewportMargins(side, 0, side, 0);
+    QTextBrowser::resizeEvent(event);
+}
+
+void Preview::paintEvent(QPaintEvent *event)
+{
+    QTextBrowser::paintEvent(event);
+    QPainter painter(viewport());
+    auto block = cursorForPosition(event->rect().topLeft()).block();
+    const auto last = cursorForPosition(event->rect().bottomRight()).block();
+    for (; block.isValid() && block.position() <= last.position(); block = block.next()) {
+        if (block.blockFormat().intProperty(QTextFormat::BlockQuoteLevel)) {
+            auto rect = document()->documentLayout()->blockBoundingRect(block);
+            rect.translate(-horizontalScrollBar()->value(), -verticalScrollBar()->value());
+            painter.fillRect(QRectF(rect.left(), rect.top(), 3, rect.height()), colors.accent);
+        }
+    }
+}
