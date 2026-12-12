@@ -6,12 +6,26 @@
 #include <QLibraryInfo>
 #include <QTranslator>
 
+#ifdef Q_OS_WIN
+#include <QScopeGuard>
+#include <qt_windows.h>
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_WIN
+    // Setup checks for this handle before replacing files. Multiple windows are allowed.
+    const HANDLE running = CreateMutexW(nullptr, FALSE, L"YYDaniel.YYMarkdownReader.Running");
+    const auto cleanup = qScopeGuard([running] {
+        if (running)
+            CloseHandle(running);
+    });
+#endif
     configurePlatform();
     QApplication app(argc, argv);
     app.setOrganizationName("YYDaniel");
     app.setApplicationName("YY Markdown Reader");
+    app.setApplicationVersion(INKPAGE_VERSION);
     app.setApplicationDisplayName(QStringLiteral("YY Markdown阅读器"));
     app.setWindowIcon(appIcon());
 

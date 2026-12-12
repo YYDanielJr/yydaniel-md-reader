@@ -50,8 +50,8 @@ add_library(inkpage_ui STATIC
 )
 target_include_directories(inkpage_ui PUBLIC src)
 target_link_libraries(inkpage_ui PUBLIC Qt6::Widgets PRIVATE Qt6::Svg)
-target_compile_definitions(inkpage_ui PRIVATE INKPAGE_VERSION="${PROJECT_VERSION}"
-    INKPAGE_RENDER_MODULE="${render_name}")
+target_compile_definitions(inkpage_ui PUBLIC INKPAGE_VERSION="${PROJECT_VERSION}"
+    PRIVATE INKPAGE_RENDER_MODULE="${render_name}")
 qt_add_resources(inkpage_ui guide PREFIX "/" BASE assets FILES assets/example.md)
 qt_add_resources(inkpage_ui examples PREFIX "/" BASE docs FILES docs/graphics.md docs/editing.md)
 

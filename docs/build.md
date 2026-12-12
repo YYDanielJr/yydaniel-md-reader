@@ -15,7 +15,30 @@
 
 可以从 [Qt](https://www.qt.io/download)、[CMake](https://cmake.org/download/) 和 [Rust](https://rustup.rs/) 获取工具。使用 Rust MSVC 工具链时还需要 Visual Studio C++ 生成工具和 Windows SDK。Qt 应用和 Rust 动态库通过 C 接口通信，因此可分别使用 MinGW 和 MSVC。
 
-## 第一次构建
+## 用 Python 构建和打包
+
+脚本面向 Windows x64 和 Qt MinGW 64 位套件，使用 Python 3.11 或更高版本的标准库。制作 Setup 还需要 [Inno Setup](https://jrsoftware.org/inno-setup/downloads)，已验证 6.7.4。用户运行成品时无需安装这些工具。
+
+```powershell
+$env:QTDIR = "C:\Qt\6.11.1\mingw_64"
+python scripts/build_windows.py
+python scripts/package_windows.py
+```
+
+首次构建需要联网下载未缓存的 Rust 依赖。两个脚本均可用 `--version` 查看应用版本，或用 `--help` 查看选项。版本取自 `CMakeLists.txt` 的 `project(... VERSION ...)`。
+
+| 步骤 | 输入和输出 |
+| --- | --- |
+| 构建 | 配置 Ninja Release，编译 C++ 和 Rust，默认运行 CTest。主程序和原生库位于 `build/windows-x64/`，`windows-build.json` 记录版本、构建环境和文件哈希，仅供本地打包使用。 |
+| 打包 | 读取同一次构建的记录，检查版本与哈希，调用 `tools/package.ps1 -StageOnly` 部署 Qt 和许可证，最后调用 Inno Setup。生成 `dist/windows/YYMarkdownReader-0.4.0-windows-x64-setup.exe` 和 `.exe.sha256`。 |
+
+- `--qt-dir` 优先于 `QTDIR`。都未指定时依次检查 PATH 中的 `windeployqt` 和项目 CMake 缓存。默认在 Qt 安装树的 `Tools` 中查找 Ninja 和配套 MinGW。可用 `--mingw-dir` 手动指定工具链。
+- `--offline` 仅使用本机 Cargo 缓存。优先使用 `CARGO_HOME`，其次为已有的 `build/cargo-home`，最后为当前用户的 `.cargo`。用 `-j 4` 限制并行编译任务。仅在本地快速验证时使用 `--skip-tests`。
+- 如需自定义构建目录，两个命令传入相同的 `--build-dir`。更换 Qt 套件或编译器时请用新目录。
+- 如未找到编译器，用 `--iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"` 或 `ISCC` 环境变量指定路径。脚本还会检查 `build/inno/ISCC.exe`、PATH 和常见安装位置。
+- 打包时用 `--output-dir` 另选目录。已有同名输出时脚本会停止，确认需要替换时加 `--force`。安装程序默认不签名。发布前核对[发布检查](release.md)。
+
+## 手动构建
 
 按本机环境修改 Qt 根目录、套件和工具路径。若已配置正确的 `PATH`，可省略相应行。使用独立的 `build` 目录，保持源码目录干净。
 

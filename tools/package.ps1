@@ -1,6 +1,7 @@
 param(
     [string]$BuildDir = "build",
-    [string]$OutputDir = "dist"
+    [string]$OutputDir = "dist",
+    [switch]$StageOnly
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -26,6 +27,9 @@ foreach ($name in @("YYMarkdownReader.exe", "inkpage_render.dll")) {
     $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($file.FullName)).Replace('\', '/')
     foreach ($path in @($root, $env:USERPROFILE, $env:CARGO_HOME)) {
         if ($path -and $text.IndexOf($path.Replace('\', '/'), [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            if ($StageOnly) {
+                throw "$name contains a local path. Use scripts/build_windows.py with a fresh build directory."
+            }
             Write-Warning "$name contains a local path. Rebuild as described in docs/release.md before publishing."
             break
         }
@@ -66,6 +70,7 @@ $qtLicense = Join-Path $qt "..\..\Licenses\LICENSE"
 if (Test-Path -LiteralPath $qtLicense) {
     Copy-Item -LiteralPath $qtLicense -Destination (Join-Path $notices.FullName "Qt.txt")
 } else {
+    if ($StageOnly) { throw "Qt license not found at $qtLicense" }
     Write-Warning "Qt license not found at $qtLicense. Review the Qt notices before distribution."
 }
 if (Test-Path -LiteralPath (Join-Path $folder "libstdc++-6.dll")) {
@@ -75,6 +80,7 @@ if (Test-Path -LiteralPath (Join-Path $folder "libstdc++-6.dll")) {
         if (Test-Path -LiteralPath $source) {
             Copy-Item -LiteralPath $source -Destination $notices.FullName -Recurse
         } else {
+            if ($StageOnly) { throw "Missing MinGW license directory: $source" }
             Write-Warning "Missing MinGW license directory: $source"
         }
     }
@@ -88,6 +94,7 @@ foreach ($name in @("usage.md", "build.md", "release.md", "performance.md",
                     "editing.md", "graphics.md", "split.png", "editing.png")) {
     Copy-Item -LiteralPath (Join-Path $root "docs\$name") -Destination $docs.FullName
 }
+if ($StageOnly) { return }
 Compress-Archive -LiteralPath $folder -DestinationPath $archive -CompressionLevel Optimal
 $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $(Split-Path -Leaf $archive)" | Set-Content -LiteralPath $checksum -Encoding ascii

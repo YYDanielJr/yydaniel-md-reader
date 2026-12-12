@@ -2,11 +2,13 @@
 
 [项目首页](README.md) | [项目许可证](LICENSE) | [发布检查](docs/release.md)
 
-YY Markdown Reader 的原创部分采用 MIT 许可证。以下组件及其上游依赖分别适用各自的许可。本页说明 0.4.0 的依赖来源和随包文件位置，完整文本以相应版本的许可文件为准。
+YY Markdown Reader 的原创部分采用 MIT 许可证。以下组件及其上游依赖分别适用各自的许可。本页说明 0.4.0 的依赖来源和随包文件位置，完整文本以相应版本的许可文件为准。以下相对路径从安装目录或便携包解压目录开始。
+
+Windows 安装程序使用 [Inno Setup](https://jrsoftware.org/) 制作，保留安装器内的上游版权信息。Python 和 Inno Setup 编译器仅在构建、打包时使用。
 
 ## Qt 与运行库
 
-| 组件 | 在本项目中的用途 | 随 Windows 便携包提供的资料 |
+| 组件 | 在本项目中的用途 | 随 Windows 版本提供的资料 |
 | --- | --- | --- |
 | [Qt 6](https://www.qt.io/) | 动态链接 Core、Gui、Widgets、Svg，使用 Windows 平台插件、图像插件、样式和中文翻译。Qt Test 仅用于测试。 | `licenses/Qt.txt` 来自打包使用的 Qt 套件 |
 | [MinGW-w64](https://www.mingw-w64.org/) 和 [GCC](https://gcc.gnu.org/) | Windows MinGW 版本的 C++、异常处理及线程运行库 | `licenses/gcc/`、`licenses/mingw-w64/` 和 `licenses/winpthreads/`，按实际套件复制 |
@@ -36,4 +38,4 @@ cargo tree --manifest-path native/Cargo.toml --locked --offline
 cargo metadata --manifest-path native/Cargo.toml --format-version 1 --locked --offline
 ```
 
-便携包中的 `licenses/native/packages.txt` 列出打包时按 Rust 主机平台解析出的外部包、版本、声明的许可和仓库地址。打包脚本还会收集各依赖根目录的许可与版权文件。变更依赖、Qt 插件或工具链时，应按实际分发内容重新核对清单。
+随包的 `licenses/native/packages.txt` 列出打包时按 Rust 主机平台解析出的外部包、版本、声明的许可和仓库地址。打包脚本还会收集各依赖根目录的许可与版权文件。变更依赖、Qt 插件或工具链时，应按实际分发内容重新核对清单。

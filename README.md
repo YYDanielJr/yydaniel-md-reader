@@ -10,8 +10,8 @@ YY Markdown阅读器是一款原生桌面 Markdown 阅读与编辑器。可以�
 
 当前版本为 **0.4.0**。已在 Windows 11 x64 上验证，界面为简体中文。
 
-1. 若仓库的 **Releases** 中已有 `YYMarkdownReader-win64.zip`，下载并完整解压。只有源码时，请按[构建指南](docs/build.md)编译。
-2. 运行 `YYMarkdownReader.exe`，拖入 UTF-8 编码的 Markdown 文件，或按 `Ctrl+O` 打开。
+1. 在 **Releases** 中选择 Windows x64 的 `setup.exe` 安装包，或下载 `YYMarkdownReader-win64.zip` 完整解压。只有源码时，请按[构建指南](docs/build.md)编译。
+2. 从开始菜单启动，或运行解压后的 `YYMarkdownReader.exe`。拖入 UTF-8 编码的 Markdown 文件，或按 `Ctrl+O` 打开。
 3. 首次启动可直接编辑示例。右上角“更多”菜单提供[即时编辑练习](docs/editing.md)和[公式与图表示例](docs/graphics.md)。
 
 | 视图 | 快捷键 | 适合的操作 |
@@ -28,11 +28,16 @@ YY Markdown阅读器是一款原生桌面 Markdown 阅读与编辑器。可以�
 - **保存**保留 UTF-8 BOM 策略和常见换行格式。覆盖已打开的文件前会检查磁盘内容是否变化。混合换行将统一处理。
 - **渲染**使用 Qt 文本排版引擎。首次遇到公式或图表时按需加载 Rust 原生模块。本地图片仅从文档目录及其子目录读取。
 
-详见[快捷键与编辑限制](docs/usage.md)和[内存、CPU 测量及复现方法](docs/performance.md)。
+安装版支持在 Windows 设置中选择默认打开方式。更新时直接运行新版安装包。详见[安装、升级与使用指南](docs/usage.md)和[内存、CPU 测量及复现方法](docs/performance.md)。
 
 ## 开发与反馈
 
-构建需要 CMake 3.21+、C++20、Qt 6.8+ 和支持 Rust 2024 的工具链。Windows 构建、测试和便携包制作步骤见[构建指南](docs/build.md)。
+构建需要 CMake 3.21+、C++20、Qt 6.8+ 和支持 Rust 2024 的工具链。准备好 Python 3.11+、Qt MinGW 套件及 Inno Setup 后，可按[构建指南](docs/build.md)生成安装包。
+
+```powershell
+python scripts/build_windows.py
+python scripts/package_windows.py
+```
 
 提交问题或改动前请阅读[贡献指南](CONTRIBUTING.md)。涉及安全或隐私的问题请按[安全报告说明](SECURITY.md)私下反馈。
 

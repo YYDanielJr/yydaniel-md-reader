@@ -29,41 +29,38 @@ git log --all --name-only --pretty=format: | Sort-Object -Unique
 - [ ] 在临时副本中试用[表格和嵌套列表](editing.md)、跨格式选区、中文输入、撤销、保存和重新打开。对比源文件，确认未编辑的标记保留。
 - [ ] 检查四种视图、最近文件、外观设置、外部修改提示和[公式与图表](graphics.md)的离线显示。记录已知限制。
 
-## 附带 Windows 便携包时
+## 发布 Windows 安装包
 
-仅发布源码时可以跳过本节。Rust 的报错信息可能保留依赖源码和工具链路径，即使已去掉调试符号，也可能包含本机用户名。请按[构建指南](build.md)准备好 Qt、编译器和 Cargo 缓存，再用 [Rust 路径映射](https://doc.rust-lang.org/rustc/remap-source-paths.html)生成发行版。
-
-以下命令适用于 Windows 上的 PowerShell 7。在专用终端运行，避免覆盖日常构建的 Rust 编译参数。使用全新的构建目录，防止 CMake 沿用旧 DLL。若使用自定义 Cargo 或工具链目录，请核对路径是否匹配。
+仅发布源码时可以跳过本节。先按[构建指南](build.md)准备工具链和 Inno Setup。更新版本时只改 CMake 项目版本，使用三段十进制数字。程序和安装器的文件版本、产品版本以及“已安装的应用”会显示对应版本。
 
 ```powershell
-$rustRoot = (rustc --print sysroot).Trim()
-$cargoHome = $env:CARGO_HOME ?? "$env:USERPROFILE\.cargo"
-$env:CARGO_ENCODED_RUSTFLAGS = @(
-    "--remap-path-prefix=$env:USERPROFILE=/home"
-    "--remap-path-prefix=$PWD=/project"
-    "--remap-path-prefix=$cargoHome=/cargo"
-    "--remap-path-prefix=$rustRoot=/rust"
-) -join [char]31
-cmake -S . -B build-release -G Ninja "-DCMAKE_PREFIX_PATH=$qt" -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --parallel
-ctest --test-dir build-release --output-on-failure
-```
-
-构建和测试通过后，再用同一终端打包。下例同时验证 ZIP 的 SHA-256，并将它解压到独立目录。
-
-```powershell
-$out = "dist\release-0.4.0"
-.\tools\package.ps1 -BuildDir build-release -OutputDir $out
-$zip = Join-Path $out "YYMarkdownReader-win64.zip"
-$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split "\s+")[0]
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+$build = "build/release-0.4.0"
+$out = "dist/release-0.4.0"
+python scripts/build_windows.py --build-dir $build
+python scripts/package_windows.py --build-dir $build --output-dir $out
+$setup = Join-Path $out "YYMarkdownReader-0.4.0-windows-x64-setup.exe"
+(Get-Item -LiteralPath $setup).VersionInfo | Format-List FileVersion,ProductVersion
+$expected = ((Get-Content -LiteralPath "$setup.sha256" -Raw) -split "\s+")[0]
+if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
     throw "SHA-256 mismatch"
 }
-Expand-Archive -LiteralPath $zip -DestinationPath "$out\check"
 ```
 
-- [ ] 检查打包警告。脚本在主程序和原生模块中查找当前工程、用户目录与 Cargo 缓存路径的 UTF-8 文本。若有提示，先核对路径映射并重新构建。此检查无法覆盖所有编码、工具链和机器上的路径。
-- [ ] 检查 `licenses/`，核对 Qt、编译器运行库、Rust 依赖、字体声明以及项目的 `LICENSE`。参照[第三方声明](../THIRD_PARTY_NOTICES.md)处理适用的源码提供要求，尤其是 LGPL 下的 Qt 库。脚本没有打包 Qt 源码。
-- [ ] 在未安装开发工具的 Windows x64 环境中，从解压目录启动 `YYMarkdownReader.exe`。断网检查中文界面、图片、公式与 Mermaid。核对文档中的相对链接和截图。
-- [ ] 确认包内没有探针、测试样本、用户设置和调试文件。核对标签对应的提交，发布说明中写明架构、使用方法、已知问题、依赖许可与源码获取方式。
-- [ ] 将 ZIP 和对应的 `.sha256` 文件作为 Release 附件。下载后重新计算哈希，和发布时的值比较。无需将生成物提交到源码仓库。
+- [ ] 使用全新构建目录。构建脚本自动设置 [Rust 路径映射](https://doc.rust-lang.org/rustc/remap-source-paths.html)。打包时检查主程序和原生模块中的当前用户、工程和 Cargo 路径。仍需复查其他路径或编码，尤其是自定义工具链。
+- [ ] 在独立 Windows 测试环境中安装到含中文和空格的路径。检查开始菜单、桌面快捷方式和卸载项，确认未覆盖已有默认应用。通过“打开方式”打开四种 Markdown 扩展名，并验证[默认应用设置入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)。
+- [ ] 打开文档后再次运行安装包，确认安装器提示先关闭应用。保存退出后从旧版升级，核对路径、个人设置、文件关联、快捷方式和版本号。同版本支持重新安装，低版本应拒绝覆盖。
+- [ ] 在没有开发工具的机器上断网运行，检查中文界面、图片、公式与 Mermaid。安装版和便携版共用部署清单，核对文档链接、截图和原生渲染库。
+- [ ] 卸载后检查应用及其注册、快捷方式均已移除，原有笔记和个人设置仍在。安装和卸载均不得改写系统的默认应用选择。
+- [ ] 核对 `licenses/`、项目 `LICENSE` 和[第三方声明](../THIRD_PARTY_NOTICES.md)，落实适用的源码提供要求，尤其是 LGPL 下的 Qt 库。打包脚本没有附带 Qt 源码。
+- [ ] 确认包内没有探针、用户设置、构建记录和调试文件。脚本生成的安装包未签名。如需签名，请对最终成品重新计算 SHA-256。将程序包和匹配的校验文件作为 Release 附件，勿提交到源码仓库。
+
+## 可选的便携包
+
+沿用上面的构建目录，在 PowerShell 中恢复与构建相同的 Qt、MinGW 和 Cargo 环境。便携版不需要安装器或文件关联。输出到新目录，核对校验值并解压检查。
+
+```powershell
+.\tools\package.ps1 -BuildDir $build -OutputDir "$out\portable"
+$zip = Join-Path $out "portable\YYMarkdownReader-win64.zip"
+Get-FileHash -LiteralPath $zip -Algorithm SHA256
+Expand-Archive -LiteralPath $zip -DestinationPath "$out\check"
+```

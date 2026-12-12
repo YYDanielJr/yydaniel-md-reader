@@ -10,7 +10,7 @@ A native Markdown reader and editor built with C++20 and Qt 6 Widgets. It render
 
 Version 0.4.0 has been tested on Windows 11 x64. The interface is in Simplified Chinese.
 
-If a Windows build is available in the repository's **Releases** section, extract the entire `YYMarkdownReader-win64.zip` archive and run `YYMarkdownReader.exe`. Keep the DLLs and plugin folders next to the executable. Open a UTF-8 Markdown file with `Ctrl+O` or drag it into the window.
+If a Windows build is available in **Releases**, run the x64 setup executable for a per-user installation. You can choose the default Markdown app in Windows Settings. To upgrade, save your work, close the reader and run the newer installer. For portable use, extract the entire `YYMarkdownReader-win64.zip` archive and run `YYMarkdownReader.exe`. Open a UTF-8 Markdown file with `Ctrl+O` or drag it into the window.
 
 | Shortcut | Mode | What you can do |
 | --- | --- | --- |
@@ -25,7 +25,9 @@ Try the [editing sample](docs/editing.md) or [math and diagram sample](docs/grap
 
 Use CMake 3.21+, Ninja, a C++20 compiler matching your Qt 6.8+ kit, Qt Widgets, Svg and Test, plus Rust and Cargo with 2024 edition support. The tested Windows configuration uses MinGW for Qt and the MSVC Rust toolchain with Visual Studio C++ Build Tools and the Windows SDK.
 
-Run these commands from the project root in PowerShell with the toolchain on your PATH. Adjust the Qt path first.
+With Python 3.11+ and the Qt MinGW kit, set `QTDIR` to your kit directory. Run `python scripts/build_windows.py` to build and test. With Inno Setup 6.7.4 available, run `python scripts/package_windows.py` for a versioned installer and SHA-256 file under `dist/windows`.
+
+For a manual build, run these commands from the project root in PowerShell with the toolchain on your PATH. Adjust the Qt path first.
 
 ```powershell
 $qt = "C:\Qt\6.11.1\mingw_64"

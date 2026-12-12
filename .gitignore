@@ -13,7 +13,11 @@
 /x86/
 /YYMarkdownReader*.zip
 /YYMarkdownReader*.zip.sha256
+/YYMarkdownReader*.exe.sha256
 /InkPage*.zip
+__pycache__/
+*.py[cod]
+/windows-build.json
 
 # CMake, CTest, Ninja and Qt files from an accidental in-source build
 /CMakeCache.txt
