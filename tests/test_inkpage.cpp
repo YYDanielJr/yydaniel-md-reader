@@ -1,5 +1,6 @@
 #include "documentfile.h"
 #include "editor.h"
+#include "liveedit.h"
 #include "mainwindow.h"
 #include "preview.h"
 #include "preferences.h"
@@ -563,11 +564,10 @@ private slots:
         select("after");
         view->insertPlainText("之后");
         QVERIFY(edit->source().contains("Before $x^2$ 之后."));
-        auto expected = edit->source();
         select("two");
-        view->insertPlainText("hidden");
-        QTRY_VERIFY(view->toPlainText().contains("two"));
-        QCOMPARE(edit->source(), expected);
+        view->insertPlainText("three");
+        QVERIFY(edit->source().contains("| one | three |"));
+        auto expected = edit->source();
         select("Changed");
         QTest::keyClick(view, Qt::Key_B, Qt::ControlModifier);
         QTRY_VERIFY(edit->source().contains("**Changed**"));
@@ -586,6 +586,303 @@ private slots:
         window.setMode(MainWindow::Source);
         edit->undo();
         QVERIFY(edit->source().contains("Repeat\n\nChanged"));
+    }
+
+    void visualTable()
+    {
+        const auto path = temp.filePath("table.md");
+        const QString source = "Before\n\n|  Label   | Qty | Label |\n| :----  |---:| :--: |\n"
+                               "| same |  **one** | same |\n| x\\|y |   | [site](url) |\n\nAfter\n";
+        write(path, source.toUtf8());
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        auto live = window.findChild<LiveEdit *>();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto select = [view](int row, int column) {
+            auto t = view->document()->find("Label").currentTable();
+            QVERIFY(t && row < t->rows() && column < t->columns());
+            auto c = t->cellAt(row, column).firstCursorPosition();
+            c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            view->setTextCursor(c);
+        };
+        select(0, 2);
+        view->insertPlainText("名称");
+        select(1, 0);
+        QTest::keyClicks(view, "longer");
+        QTest::keyClick(view, Qt::Key_Tab);
+        QCOMPARE(view->textCursor().selectedText(), "one");
+        view->insertPlainText("一");
+        select(1, 2);
+        view->insertPlainText("two|three");
+        select(2, 1);
+        QTest::keyClicks(view, "42");
+        select(2, 2);
+        view->insertPlainText("page");
+        const QString expected = "Before\n\n|  Label   | Qty | 名称 |\n| :----  |---:| :--: |\n"
+                                 "| longer |  **一** | two\\|three |\n| x\\|y | 42  | [page](url) |\n\nAfter\n";
+        QCOMPARE(edit->source(), expected);
+        QTest::keyClick(view, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(contents(path), expected.toUtf8(), 1000);
+        QTest::keyClick(view, Qt::Key_Tab);
+        QVERIFY2(edit->source().contains("\n|  |  |  |\n"), qPrintable(edit->source()));
+        QTest::keyClicks(view, "tail");
+        QVERIFY(edit->source().contains("| tail |  |  |"));
+        live->tableAction(Live::TableAction::DeleteRow);
+        QCOMPARE(edit->source(), expected);
+        select(1, 1);
+        live->tableAction(Live::TableAction::AddColumn);
+        QVERIFY2(edit->source().contains("| :----  |---:| --- | :--: |"), qPrintable(edit->source()));
+        QCOMPARE(view->textCursor().currentTable()->columns(), 4);
+        live->tableAction(Live::TableAction::Center);
+        QVERIFY(edit->source().contains("| :---: |"));
+        live->tableAction(Live::TableAction::DeleteColumn);
+        QCOMPARE(edit->source(), expected);
+        QTest::keyClick(view, Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(edit->source().contains("| :---: |"));
+        QTest::keyClick(view, Qt::Key_Y, Qt::ControlModifier);
+        QCOMPARE(edit->source(), expected);
+    }
+
+    void visualLists()
+    {
+        const auto path = temp.filePath("nested.md");
+        QString expected = "1. first\n   - alpha\n   - beta\n     * [X] **task**\n       1) leaf\n"
+                           "       2) next\n   - last\n2. second\n";
+        write(path, expected.toUtf8());
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        auto choose = [view](QString name) {
+            auto cursor = view->document()->find(name);
+            QVERIFY2(!cursor.isNull(), qPrintable(view->toPlainText()));
+            view->setTextCursor(cursor);
+        };
+        choose("task");
+        view->insertPlainText("工作");
+        QCOMPARE(edit->source(), expected.replace("task", "工作"));
+        QTest::keyClick(view, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(edit->source(), expected.replace("[X]", "[ ]"));
+        choose("leaf");
+        view->insertPlainText("branch");
+        QCOMPARE(edit->source(), expected.replace("leaf", "branch"));
+        choose("beta");
+        QTest::keyClick(view, Qt::Key_Tab);
+        QVERIFY2(edit->source().contains("\n     - beta\n       * [ ] **工作**\n         1) branch"), qPrintable(edit->source()));
+        QTest::keyClick(view, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(edit->source(), expected);
+        choose("next");
+        view->moveCursor(QTextCursor::EndOfBlock);
+        QTest::keyClick(view, Qt::Key_Return);
+        QTest::keyClicks(view, "new");
+        QCOMPARE(edit->source(), expected.replace("2) next", "2) next\n       3) new"));
+        choose("beta");
+        view->moveCursor(QTextCursor::EndOfBlock);
+        QTest::keyClick(view, Qt::Key_Return);
+        QTest::keyClicks(view, "sibling");
+        QCOMPARE(edit->source(), expected.replace("3) new", "3) new\n   - sibling"));
+        capture(window, "nested");
+    }
+
+    void visualMixed()
+    {
+        const auto path = temp.filePath("mixed.md");
+        QString expected = "A **bold** and *italic* then [link](https://example.org) end\n\n"
+                           "- [ ] before ~~old~~ and `code` after\n\nOther **bold**.\n";
+        write(path, expected.toUtf8());
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        auto choose = [view](QString text) {
+            auto cursor = view->document()->find(text);
+            QVERIFY2(!cursor.isNull(), qPrintable(view->toPlainText()));
+            view->setTextCursor(cursor);
+        };
+        choose("bold and italic");
+        QTest::keyClick(view, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(edit->source(), QString(expected).replace("**bold** and *italic*", "__**bold** and *italic*__"), 1000);
+        QCOMPARE(view->textCursor().selectedText(), "bold and italic");
+        QTest::keyClick(view, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(edit->source(), expected, 1000);
+        choose("ld and ita");
+        QTest::keyClicks(view, "New");
+        QCOMPARE(edit->source(), expected.replace("ld** and *ita", "**New*"));
+        choose("ic then li");
+        view->insertPlainText("另");
+        QCOMPARE(edit->source(), expected.replace("ic* then [li", "*另["));
+        choose("old and code");
+        QTest::keyClicks(view, "OK");
+        QCOMPARE(edit->source(), expected.replace("~~old~~ and `code`", "OK"));
+        choose("Other bold");
+        QTest::keyClick(view, Qt::Key_Delete);
+        QCOMPARE(edit->source(), expected.replace("Other **bold**", ""));
+        QTest::qWait(330);
+        QVERIFY(view->toPlainText().contains("A boNewl另nk end"));
+        QTest::keyClick(view, Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(edit->source().contains("Other **bold**."));
+    }
+
+    void visualTablePlain()
+    {
+        const auto path = temp.filePath("plain-table.md");
+        const auto original = QByteArray("Name | Count\n---- | ----:\none | two\nthree | four\n");
+        write(path, original);
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        auto live = window.findChild<LiveEdit *>();
+        view->setTextCursor(view->document()->find("one"));
+        QVERIFY(view->textCursor().currentTable());
+        view->insertPlainText("测试");
+        QVERIFY(edit->source().contains("测试 | two"));
+        live->tableAction(Live::TableAction::DeleteColumn);
+        QVERIFY2(view->textCursor().currentTable(), qPrintable(edit->source()));
+        QCOMPARE(view->textCursor().currentTable()->columns(), 1);
+        QVERIFY2(edit->source().contains("Count") && edit->source().contains("four"), qPrintable(edit->source()));
+    }
+
+    void visualTaskAndContinuations()
+    {
+        const auto path = temp.filePath("tasks.md");
+        QString expected = "- parent\n  - [ ] pending\n    next line\n  - [x] done\n- end";
+        write(path, expected.toUtf8());
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        view->setTextCursor(view->document()->find("next line"));
+        view->insertPlainText("second line");
+        QCOMPARE(edit->source(), expected.replace("next line", "second line"));
+        auto cursor = view->document()->find("pending");
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->cursorRect(cursor).center() - QPoint(10, 0));
+        QCOMPARE(edit->source(), expected.replace("[ ]", "[x]"));
+        view->setTextCursor(view->document()->find("done"));
+        view->moveCursor(QTextCursor::EndOfBlock);
+        QTest::keyClick(view, Qt::Key_Return);
+        QCOMPARE(edit->source(), expected.replace("done", "done\n  - [ ] "));
+        QTest::keyClick(view, Qt::Key_Return);
+        QCOMPARE(edit->source(), expected.replace("\n  - [ ] ", "\n- [ ] "));
+        QTest::keyClicks(view, "other");
+        QCOMPARE(edit->source(), expected.replace("\n- [ ] ", "\n- [ ] other"));
+    }
+
+    void largeTableTyping()
+    {
+        const auto path = temp.filePath("large-table.md");
+        const QString original = "| Key | Value |\n|---|---|\n" + QString("| abc | xyz |\n").repeated(90);
+        write(path, original.toUtf8());
+        MainWindow window;
+        window.show();
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        auto doc = QPointer(view->document());
+        view->setTextCursor(view->document()->find("abc"));
+        QTest::keyClick(view, Qt::Key_X);
+        auto input = view->viewport()->findChild<QLineEdit *>();
+        QVERIFY(input && input->isVisible());
+        QTest::keyClicks(input, "yz");
+        QInputMethodEvent commit;
+        commit.setCommitString("文字");
+        QApplication::sendEvent(input, &commit);
+        QVERIFY(edit->source().contains("| xyz文字 | xyz |"));
+        QTest::keyClick(input, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(contents(path), edit->source().toUtf8(), 1000);
+        QTest::keyClick(input, Qt::Key_Tab);
+        QCOMPARE(view->textCursor().selectedText(), "xyz");
+        QTest::keyClick(view, Qt::Key_A);
+        QTest::keyClicks(QApplication::focusWidget(), "bc");
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Escape);
+        QTest::qWait(270);
+        QVERIFY(doc && doc == view->document());
+        QCOMPARE(edit->source(), QString(original).replace(original.indexOf("abc"), 9, "xyz文字 | abc"));
+        QVERIFY(view->toPlainText().contains("xyz文字"));
+        view->setTextCursor(view->document()->find("xyz文字"));
+        QTest::keyClick(view, Qt::Key_Y);
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(edit->source().contains("| xyz文字 | abc |"));
+        view->setTextCursor(view->document()->find("xyz文字"));
+        QTest::keyClick(view, Qt::Key_A);
+        window.setMode(MainWindow::Source);
+        QVERIFY(edit->source().contains("| a | abc |"));
+    }
+
+    void visualPreservesMarkdown()
+    {
+        const auto path = temp.filePath("preserve.md");
+        QByteArray bytes("\xef\xbb\xbf# Plan\r\n\r\n| Value | Value |\r\n| --- | :---: |\r\n"
+                         "| **data** *cell* | a\\|b |\r\n\r\n"
+                         "Before $x$ after\r\n\r\n* parent\r\n  + [X] first **strong** [site](url) last\r\n");
+        write(path, bytes);
+        MainWindow window;
+        window.resize(1160, 780);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        window.setMode(MainWindow::Visual);
+        QVERIFY(window.openFile(path));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        QTRY_VERIFY_WITH_TIMEOUT(!view->isRendering(), 5000);
+        auto cursor = view->document()->find("Before");
+        cursor.setPosition(view->document()->find("after").selectionEnd(), QTextCursor::KeepAnchor);
+        view->setTextCursor(cursor);
+        view->insertPlainText("skip");
+        QTRY_VERIFY(view->toPlainText().contains("Before"));
+        QVERIFY(!window.isWindowModified());
+        view->setTextCursor(view->document()->find("data cell"));
+        view->insertPlainText("x|y");
+        view->setTextCursor(view->document()->find("strong site"));
+        QInputMethodEvent ime;
+        ime.setCommitString("新内容");
+        QApplication::sendEvent(view, &ime);
+        QTest::keyClick(view, Qt::Key_S, Qt::ControlModifier);
+        bytes.replace("**data** *cell*", "x\\|y").replace("**strong** [site](url)", "新内容");
+        QTRY_COMPARE_WITH_TIMEOUT(contents(path), bytes, 1000);
+        QVERIFY(window.openFile(path));
+        QVERIFY(view->toPlainText().contains("x|y"));
+        QVERIFY(edit->source().contains("first 新内容 last"));
+        QVERIFY(!window.isWindowModified());
+    }
+
+    void editingExample()
+    {
+        MainWindow window;
+        window.resize(1160, 780);
+        window.show();
+        auto view = window.findChild<Preview *>();
+        for (auto action : window.findChildren<QAction *>()) {
+            if (action->text() == "即时编辑示例") {
+                action->trigger();
+                break;
+            }
+        }
+        QVERIFY(!view->isReadOnly());
+        const auto cursor = view->document()->find("林夏");
+        QVERIFY(cursor.currentTable());
+        view->setTextCursor(cursor);
+        capture(window, "editing");
+        view->insertPlainText("小雨");
+        QVERIFY(window.findChild<Editor *>()->source().contains("| 小雨 |"));
     }
 
     void visualExpressions()

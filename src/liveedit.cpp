@@ -2,137 +2,44 @@
 
 #include "editor.h"
 #include "preview.h"
+#include "livemap.h"
+#include "livetable.h"
 
+#include <QAbstractTextDocumentLayout>
+#include <QApplication>
+#include <QContextMenuEvent>
 #include <QKeyEvent>
+#include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
+#include <QScrollBar>
+#include <QTextList>
 #include <QTextTable>
 #include <QTimer>
-#include <vector>
+#include <utility>
+
+using namespace Live;
 
 namespace {
-// Positions are relative to the two blocks. QTextBlock follows changes earlier
-// in its document, so typing doesn't have to walk the rest of the file.
-struct Run {
-    int visible, raw, length;
+struct Difference {
+    int start, removed, added;
 };
 
-struct Line : QTextBlockUserData {
-    QTextBlock source;
-    QList<Run> runs;
-    int length = 0;
-    bool code = false;
-
-    QTextBlock lastBlock() const
-    {
-        const auto &last = runs.last();
-        return source.document()->findBlock(source.position() + last.raw + last.length);
-    }
-
-    int runAt(int start, int count) const
-    {
-        for (int i = 0; i < runs.size(); ++i) {
-            const auto &r = runs.at(i);
-            if (start >= r.visible && start + count <= r.visible + r.length)
-                return i;
-        }
-        return -1;
-    }
-
-    int position(int run, int offset) const
-    {
-        const auto &r = runs.at(run);
-        return source.position() + r.raw + offset - r.visible;
-    }
-};
-
-Line *mapping(const QTextBlock &block)
+Difference difference(QStringView before, QStringView after)
 {
-    return dynamic_cast<Line *>(block.userData());
-}
-
-const QRegularExpression prefix(
-    R"(^ {0,3}(?:> ?)*(?:#{1,6}[ \t]+|(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[xX ]\][ \t]+)?)?)");
-
-// Never match the first half of a soft-wrapped paragraph to an identical
-// standalone line elsewhere. Only coalesce ordinary continuation lines.
-bool continues(const QString &text)
-{
-    static const QRegularExpression boundary(
-        R"(^\s*(?:$|#{1,6}(?:\s|$)|>|(?:[-+*]|\d{1,9}[.)])(?:\s|$)|\x60{3}|~{3}|[-=*_]{3,}\s*$|\$\$|\\\[|\|))");
-    return !boundary.match(text).hasMatch();
-}
-
-// Project only known literal spans. Layout, delimiters, link targets and
-// formula objects have no writable range. A line must match Qt in full.
-QString project(Line &line, const QString &text, const ParsedMarkdown &parsed, int expression)
-{
-    const auto raw = QStringView(text);
-    QString visible;
-    const auto append = [&](int from, int end) {
-        if (end <= from)
-            return;
-        line.runs.append({int(visible.size()), from, end - from});
-        visible += raw.sliced(from, end - from);
-    };
-    if (line.code) {
-        append(0, text.size());
-        line.length = visible.size();
-        return visible;
-    }
-    static const QRegularExpression token(
-        R"((?:\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|_([^_\n]+)_|~~([^~\n]+)~~|\x60([^\x60]+)\x60|\[([^\]\n]+)\]\([^)\n]*\)))");
-    const int begin = prefix.match(text).capturedEnd();
-    int end = text.size();
-    while (end > begin && text.at(end - 1).isSpace())
-        --end;
-    int at = begin;
-    const auto part = [&](int stop) {
-        for (const auto &match : token.globalMatchView(raw.left(stop), at)) {
-            append(at, match.capturedStart());
-            const int group = match.lastCapturedIndex();
-            append(match.capturedStart(group), match.capturedEnd(group));
-            at = match.capturedEnd();
-        }
-        append(at, stop);
-    };
-    const int base = line.source.position();
-    while (expression < parsed.expressions.size()) {
-        const auto &item = parsed.expressions.at(expression);
-        if (item.start >= base + end)
-            break;
-        if (item.kind != ExpressionKind::Inline || item.start < base + at || item.end > base + end)
-            return {};
-        part(item.start - base);
-        visible += QChar(char16_t(parsed.marker + expression));
-        at = item.end - base;
-        ++expression;
-    }
-    part(end);
-    line.length = visible.size();
-    return visible;
-}
-
-bool codeBlock(QTextBlock block)
-{
-    auto fmt = block.blockFormat();
-    return fmt.hasProperty(QTextFormat::BlockCodeFence) || fmt.hasProperty(QTextFormat::BlockCodeLanguage);
-}
-
-QTextCursor rangeAt(const QTextBlock &block, int start, int count)
-{
-    auto line = mapping(block);
-    if (!line || !line->source.isValid() || block.length() - 1 != line->length)
-        return {};
-    int i = line->runAt(start, count);
-    if (i < 0)
-        return {};
-    QTextCursor cursor(line->source);
-    int pos = line->position(i, start);
-    cursor.setPosition(pos);
-    cursor.setPosition(pos + count, QTextCursor::KeepAnchor);
-    return cursor;
+    int front = 0, back = 0;
+    const int common = qMin(before.size(), after.size());
+    while (front < common && before.at(front) == after.at(front))
+        ++front;
+    if (front && front < common && before.at(front).isLowSurrogate())
+        --front;
+    while (back < common - front && before.at(before.size() - 1 - back) == after.at(after.size() - 1 - back))
+        ++back;
+    if (back && before.at(before.size() - back).isLowSurrogate())
+        --back;
+    return {front, int(before.size()) - front - back, int(after.size()) - front - back};
 }
 }
 
@@ -141,165 +48,18 @@ LiveEdit::LiveEdit(Editor *editor, Preview *preview)
 {
     view->installEventFilter(this);
     view->viewport()->installEventFilter(this);
+    connect(view->verticalScrollBar(), &QScrollBar::valueChanged, this, &LiveEdit::finishCell);
+    connect(view->horizontalScrollBar(), &QScrollBar::valueChanged, this, &LiveEdit::finishCell);
 }
 
 void LiveEdit::setEnabled(bool enabled)
 {
+    finishCell();
     active = enabled;
     disconnect(changes);
     view->setTextInteractionFlags(enabled ? Qt::TextEditorInteraction : Qt::TextBrowserInteraction);
     view->setPlaceholderText(enabled ? "输入 Markdown…" : "预览");
     view->setFocusPolicy(Qt::StrongFocus);
-}
-
-void LiveEdit::prepare(ParsedMarkdown &parsed, const QString &sourceText)
-{
-    // Markdown collapses blank paragraphs. Keep the insertion line alive
-    // across reflow, without putting a placeholder in the actual file.
-    marker.clear();
-    caretLine = source->textCursor().block();
-    const auto text = caretLine.text();
-    if (prefix.match(text).capturedLength() != text.size())
-        return;
-    int offset = caretLine.position() + text.size();
-    for (const auto &item : parsed.expressions) {
-        if (item.start >= caretLine.position() + caretLine.length())
-            break;
-        if (item.end > caretLine.position())
-            return;
-        offset += (item.kind == ExpressionKind::Inline ? 1 : 5) - (item.end - item.start);
-    }
-    if (sourceText.isEmpty() || offset < 0 || offset > parsed.markdown.size())
-        return;
-    marker = QStringLiteral("\uf8ffYY\uf8fe");
-    while (parsed.markdown.contains(marker))
-        marker += marker;
-    parsed.markdown.insert(offset, marker);
-}
-
-void LiveEdit::mapBlocks(QTextDocument *doc, const ParsedMarkdown &parsed)
-{
-    // Match repeated paragraphs in document order only if the counts agree.
-    // Ambiguous and transformed blocks stay protected.
-    struct Group {
-        QList<QTextBlock> rendered;
-        QList<int> original;
-    };
-    QHash<QString, Group> groups;
-    std::vector<std::unique_ptr<Line>> candidates;
-    for (auto block = doc->begin(); block.isValid(); block = block.next()) {
-        auto text = block.text();
-        if (text.isEmpty() && !doc->isEmpty())
-            continue;
-        if (QTextCursor(block).currentTable())
-            continue;
-        groups[text].rendered.append(block);
-    }
-
-    int expression = 0, fence = 0;
-    auto advance = [&](int position) {
-        while (expression < parsed.expressions.size() && parsed.expressions.at(expression).end <= position)
-            ++expression;
-    };
-    for (auto block = source->document()->begin(); block.isValid(); block = block.next()) {
-        const auto text = block.text();
-        const int next = fenceState(text, fence);
-        if (next != fence) {
-            fence = next;
-            continue;
-        }
-        if (text.size() > 65536)
-            continue;
-        advance(block.position());
-        if (block == caretLine && (!marker.isEmpty() || source->document()->isEmpty())) {
-            auto it = groups.find(marker);
-            if (it != groups.end() && it->rendered.size() == 1) {
-                auto rendered = it->rendered.first();
-                if (!marker.isEmpty()) {
-                    QTextCursor cursor(rendered);
-                    cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-                    cursor.removeSelectedText();
-                }
-                auto line = new Line;
-                line->source = block;
-                line->code = fence;
-                line->runs.append({0, int(text.size()), 0});
-                rendered.setUserData(line);
-                groups.erase(it);
-            }
-            continue;
-        }
-        if (text.isEmpty())
-            continue;
-        auto line = std::make_unique<Line>();
-        line->source = block;
-        line->code = fence;
-        auto visible = project(*line, text, parsed, expression);
-        if (!fence && continues(text) && !visible.isEmpty()) {
-            while (block.next().isValid() && visible.size() < 65536) {
-                auto nextText = block.next().text();
-                if (nextText.size() > 65536 || !continues(nextText))
-                    break;
-                block = block.next();
-                advance(block.position());
-                Line tail;
-                tail.source = block;
-                const auto part = project(tail, nextText, parsed, expression);
-                if (part.isEmpty()) {
-                    visible.clear();
-                    break;
-                }
-                visible += ' ';
-                for (auto run : std::as_const(tail.runs)) {
-                    run.visible += visible.size();
-                    run.raw += block.position() - line->source.position();
-                    line->runs.append(run);
-                }
-                visible += part;
-            }
-            line->length = visible.size();
-        }
-        auto it = groups.find(visible);
-        if (it != groups.end() && !visible.isEmpty() && !line->runs.isEmpty()) {
-            it->original.append(int(candidates.size()));
-            candidates.push_back(std::move(line));
-        }
-    }
-
-    int previous = -1;
-    for (auto rendered = doc->begin(); rendered.isValid(); rendered = rendered.next()) {
-        auto it = groups.find(rendered.text());
-        if (it == groups.end() || it->original.isEmpty() || it->original.size() != it->rendered.size()
-            || it->rendered.first() != rendered)
-            continue;
-        it->rendered.removeFirst();
-        auto line = std::move(candidates.at(it->original.takeFirst()));
-        if (line->source.position() <= previous || codeBlock(rendered) != line->code)
-            continue;
-        previous = line->lastBlock().position();
-        // Markdown trims spaces at the end of a paragraph. Keep them visible
-        // at the insertion point so typing after a pause still appends.
-        if (line->lastBlock() == caretLine && source->textCursor().atBlockEnd()) {
-            auto &r = line->runs.last();
-            const int end = line->source.position() + r.raw + r.length;
-            if (end < source->textCursor().position()) {
-                const auto spaces = caretLine.text().mid(end - caretLine.position());
-                if (spaces.trimmed().isEmpty()) {
-                    QTextCursor cursor(rendered);
-                    cursor.movePosition(QTextCursor::EndOfBlock);
-                    cursor.insertText(spaces);
-                    line->length += spaces.size();
-                    r.length += spaces.size();
-                }
-            }
-        }
-        rendered.setUserData(line.release());
-    }
-    if (!marker.isEmpty()) {
-        auto leftover = doc->find(marker);
-        if (!leftover.isNull())
-            leftover.removeSelectedText();
-    }
 }
 
 void LiveEdit::attach()
@@ -314,35 +74,42 @@ void LiveEdit::attach()
 void LiveEdit::restoreCursor()
 {
     const auto original = source->textCursor();
-    int best = -1, selection = 0, distance = INT_MAX;
-    for (auto b = view->document()->begin(); b.isValid(); b = b.next()) {
-        auto line = mapping(b);
-        if (!line || original.block().position() < line->source.position()
-            || original.block().position() > line->lastBlock().position())
-            continue;
-        const int start = original.selectionStart() - line->source.position();
-        const int end = original.selectionEnd() - line->source.position();
-        for (const auto &r : std::as_const(line->runs)) {
-            int offset = qBound(0, start - r.raw, r.length);
-            int gap = qAbs(r.raw + offset - start);
-            if (gap < distance) {
-                best = b.position() + r.visible + offset;
-                selection = !gap && end <= r.raw + r.length ? end - start : 0;
-                distance = gap;
+    const auto locate = [this](int position) {
+        int best = -1, distance = INT_MAX;
+        for (auto b = view->document()->begin(); b.isValid(); b = b.next()) {
+            auto line = mapping(b);
+            if (!line || position < line->source.position()
+                || position >= line->lastBlock().position() + line->lastBlock().length())
+                continue;
+            const int raw = position - line->source.position();
+            for (const auto &r : std::as_const(line->runs)) {
+                const int offset = qBound(0, raw - r.raw, r.length);
+                int gap = qAbs(r.raw + offset - raw);
+                if (gap < distance) {
+                    best = b.position() + r.visible + offset;
+                    distance = gap;
+                    if (!gap)
+                        return best;
+                }
             }
+            if (!line->cell)
+                break;
         }
-        break;
-    }
-    if (best >= 0 && best + selection < view->document()->characterCount()) {
+        return best;
+    };
+    const int start = locate(original.anchor());
+    const int stop = original.hasSelection() ? locate(original.position()) : start;
+    if (start >= 0 && stop >= 0 && qMax(start, stop) < view->document()->characterCount()) {
         QTextCursor cursor(view->document());
-        cursor.setPosition(best);
-        cursor.setPosition(best + selection, QTextCursor::KeepAnchor);
+        cursor.setPosition(start);
+        cursor.setPosition(stop, QTextCursor::KeepAnchor);
         view->setTextCursor(cursor);
     }
 }
 
 bool LiveEdit::selectSource(bool notify)
 {
+    finishCell();
     const auto current = view->textCursor();
     auto block = view->document()->findBlock(current.selectionStart());
     auto raw = rangeAt(block, current.selectionStart() - block.position(),
@@ -353,6 +120,71 @@ bool LiveEdit::selectSource(bool notify)
         return false;
     }
     source->setTextCursor(raw);
+    return true;
+}
+
+bool LiveEdit::formatSelection(const QString &left, const QString &right)
+{
+    finishCell();
+    const auto current = view->textCursor();
+    if (!current.hasSelection() || invalid)
+        return false;
+    const auto block = current.document()->findBlock(current.selectionStart());
+    const auto line = mapping(block);
+    if (!line || current.hasComplexSelection())
+        return false;
+    auto p = line->patch(current.selectionStart() - block.position(),
+                         current.selectionEnd() - current.selectionStart());
+    if (!p || p->first == p->last)
+        return false;
+    // For a partial overlap split the old style at each boundary, preserving
+    // both link destinations and the styles of the selected fragments.
+    const int base = line->source.position();
+    auto slice = [&](int a, int b) {
+        QTextCursor part(line->source);
+        part.setPosition(base + a);
+        part.setPosition(base + b, QTextCursor::KeepAnchor);
+        return part.selectedText();
+    };
+    auto body = slice(p->begin, p->end);
+    QString open = left, close = right;
+    bool unwrap = false;
+    for (auto s : line->spans) {
+        if (s.inner == p->begin && s.finish == p->end) {
+            const auto mark = slice(s.begin, s.inner);
+            if ((mark == left && slice(s.finish, s.end) == right)
+                || (left == "**" && mark == "__") || (left == "*" && mark == "_")) {
+                p->begin = s.begin;
+                p->end = s.end;
+                open.clear();
+                close.clear();
+                unwrap = true;
+                break;
+            }
+        }
+        if (s.inner < p->begin && p->begin < s.finish && s.finish < p->end)
+            body.prepend(slice(s.begin, s.inner));
+        if (s.inner > p->begin && s.inner < p->end && p->end < s.finish)
+            body += slice(s.finish, s.end);
+    }
+    if (!unwrap) {
+        if ((left == "**" || left == "*") && body.contains('*'))
+            open = close = QString(left.size(), '_');
+        if (left == "`" || (left == "[" && body.contains("]("))) {
+            emit protectedText();
+            return true;
+        }
+    }
+    QTextCursor edit(line->source);
+    edit.setPosition(base + p->begin);
+    edit.setPosition(base + p->end, QTextCursor::KeepAnchor);
+    edit.insertText(p->close + open + body + close + p->reopen);
+    const int anchor = base + p->begin + p->close.size() + open.size();
+    edit.setPosition(anchor);
+    edit.setPosition(anchor + body.size(), QTextCursor::KeepAnchor);
+    source->setTextCursor(edit);
+    emit rebuild();
+    view->setFocus();
     return true;
 }
 
@@ -369,7 +201,7 @@ void LiveEdit::rejectEdit()
 
 void LiveEdit::changed(int position, int removed, int added)
 {
-    if (!active || invalid || view->installingGraphics() || (!removed && !added))
+    if (!active || invalid || writing || view->installingGraphics() || (!removed && !added))
         return;
     auto doc = view->document();
     auto block = doc->findBlock(position);
@@ -379,58 +211,73 @@ void LiveEdit::changed(int position, int removed, int added)
     const auto &before = view->beforeInputMethod();
     if (!before.isNull() && line && before.size() == line->length
         && block.length() - 1 == line->length - removed + added) {
-        const auto after = block.text();
-        int front = 0, back = 0;
-        const int common = qMin(before.size(), after.size());
-        while (front < common && before[front] == after[front])
-            ++front;
-        while (back < common - front && before[before.size() - 1 - back] == after[after.size() - 1 - back])
-            ++back;
-        position = block.position() + front;
-        removed = before.size() - front - back;
-        added = after.size() - front - back;
+        const auto diff = difference(before, block.text());
+        position = block.position() + diff.start;
+        removed = diff.removed;
+        added = diff.added;
         if (!removed && !added)
             return;
     }
     const int start = position - block.position();
-    const int index = line ? line->runAt(start, removed) : -1;
-    if (index < 0 || !line->source.isValid() || position + added >= doc->characterCount()) {
+    if (!line || position + added >= doc->characterCount()) {
         rejectEdit();
         return;
     }
     QTextCursor inserted(doc);
     inserted.setPosition(position);
     inserted.setPosition(position + added, QTextCursor::KeepAnchor);
-    auto text = inserted.selectedText();
-    if (text.contains(QChar::ObjectReplacementCharacter) || text.contains(QChar(0xfdd0))
+    applyChange(block, start, removed, inserted.selectedText());
+}
+
+void LiveEdit::applyChange(QTextBlock block, int start, int removed, QString text)
+{
+    const int added = text.size();
+    auto line = mapping(block);
+    const auto patch = line ? line->patch(start, removed, !added) : std::nullopt;
+    if (!patch || text.contains(QChar::ObjectReplacementCharacter) || text.contains(QChar(0xfdd0))
         || text.contains(QChar(0xfdd1))) {
         rejectEdit();
         return;
     }
     const bool multiline = text.contains(QChar::ParagraphSeparator);
-    if (!multiline && block.length() - 1 != line->length + added - removed) {
+    if ((line->cell && multiline) || (!input && !multiline && block.length() - 1 != line->length + added - removed)) {
         rejectEdit();
         return;
     }
     QTextCursor edit(line->source);
-    const int raw = line->position(index, start);
+    const int raw = line->source.position() + patch->begin;
     edit.setPosition(raw);
-    edit.setPosition(raw + removed, QTextCursor::KeepAnchor);
-    if (edit.selectedText() == text)
+    edit.setPosition(line->source.position() + patch->end, QTextCursor::KeepAnchor);
+    auto replacement = patch->close + (line->cell ? escapeCell(text) : text) + patch->reopen;
+    // Clearing an unbordered edge cell must not turn its only separator
+    // into a table border and silently shift the other columns.
+    if (line->cell && !added && removed == line->length) {
+        const auto row = line->source.text();
+        const auto tableCursor = QTextCursor(block);
+        auto table = tableCursor.currentTable();
+        const int col = table->cellAt(tableCursor).column();
+        if (col == 0 && !row.trimmed().startsWith('|'))
+            replacement.prepend('|');
+        if (col == table->columns() - 1 && !row.trimmed().endsWith('|'))
+            replacement += '|';
+    }
+    if (edit.selectedText() == replacement)
         return;
     const bool pending = view->isRendering();
     if (pending)
         view->cancelGraphics();
     static const QRegularExpression markup(R"([*_\x60$~#>\[\]()\\\n])");
     bool reparse = pending || multiline || markup.match(text).hasMatch()
-        || markup.match(edit.selectedText()).hasMatch() || line->runs.at(index).length == removed;
+        || markup.match(edit.selectedText()).hasMatch() || patch->first != patch->last;
     text.replace(QChar::ParagraphSeparator, '\n');
     {
         QScopedValueRollback guard(writing, true);
-        edit.insertText(text);
+        edit.insertText(replacement);
+        if (!patch->reopen.isEmpty())
+            edit.setPosition(edit.position() - patch->reopen.size());
         source->setTextCursor(edit);
     }
-    if (multiline) {
+    if (multiline || (line->cell && !added && replacement.contains('|'))) {
         invalid = true;
         QTimer::singleShot(0, this, [this] {
             if (active && invalid)
@@ -438,71 +285,198 @@ void LiveEdit::changed(int position, int removed, int added)
         });
         return;
     }
-    const int delta = added - removed;
-    line->length += delta;
-    line->runs[index].length += delta;
-    for (int i = index + 1; i < line->runs.size(); ++i) {
-        line->runs[i].visible += delta;
-        line->runs[i].raw += delta;
-    }
-    if (reparse)
+    line->splice(*patch, start, removed, text, replacement.size());
+    if (line->cell)
+        shiftCells(block, replacement.size() - (patch->end - patch->begin));
+    if (input)
+        pendingSyntax |= reparse;
+    else if (reparse)
         emit syntaxChanged();
 }
 
-void LiveEdit::paragraph()
+// Qt lays out every row of a QTextTable on each mutation. For large tables
+// paint and edit just the active cell until focus leaves it. Source edits and
+// undo commands still happen immediately, including for IME commits.
+bool LiveEdit::beginCell(QEvent *event)
 {
-    if (!selectSource())
+    const auto cursor = view->textCursor();
+    auto table = cursor.currentTable();
+    if (!table || table->rows() * table->columns() < 120 || invalid || cursor.hasComplexSelection()
+        || view->isRendering() || cursor.selectionStart() < cursor.block().position())
+        return false;
+    auto block = cursor.block();
+    auto line = mapping(block);
+    if (!line || !line->cell || line->length != block.length() - 1 || line->length > 16384
+        || block.text().contains(QChar::ObjectReplacementCharacter))
+        return false;
+    const auto bounds = view->document()->documentLayout()->blockBoundingRect(block)
+        .translated(-view->horizontalScrollBar()->value(), -view->verticalScrollBar()->value());
+    const auto caret = view->cursorRect(cursor);
+    editingCell = block;
+    cellText = block.text();
+    pendingSyntax = false;
+    input = new QLineEdit(view->viewport());
+    input->setAccessibleName("编辑单元格");
+    input->setFont(view->document()->defaultFont());
+    input->setText(cellText);
+    input->setSelection(cursor.anchor() - block.position(), cursor.position() - cursor.anchor());
+    int width = qMin(view->viewport()->width(), qMax(110, qRound(bounds.width()) + 14));
+    const int height = qMax(input->sizeHint().height(), caret.height() + 8);
+    input->setGeometry(qBound(0, qRound(bounds.left()) - 7, view->viewport()->width() - width),
+                       caret.center().y() - height / 2, width, height);
+    connect(input, &QLineEdit::textEdited, this, &LiveEdit::cellChanged);
+    input->installEventFilter(this);
+    input->show();
+    input->setFocus();
+    if (input)
+        QApplication::sendEvent(input, event);
+    return true;
+}
+
+void LiveEdit::cellChanged(const QString &text)
+{
+    if (!input || invalid)
         return;
-    auto cursor = source->textCursor();
-    const auto line = mapping(view->textCursor().block());
-    QString insert = line->code ? "\n" : "\n\n";
-    if (!line->code && !cursor.hasSelection() && view->textCursor().atBlockEnd()) {
-        // Return after a formatted span belongs after its closing delimiter.
-        cursor.movePosition(QTextCursor::EndOfBlock);
-        static const QRegularExpression list(R"(^(\s*)([-*+] |>\s|\d{1,9}[.)] )(\[[xX ]\] )?(.*)$)");
-        auto item = list.match(cursor.block().text());
-        if (item.hasMatch()) {
-            if (item.captured(4).isEmpty()) {
-                cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::KeepAnchor);
-                insert.clear();
-            } else {
-                auto bullet = item.captured(2);
-                if (bullet.front().isDigit())
-                    bullet = QString::number(bullet.chopped(2).toLongLong() + 1) + bullet.right(2);
-                insert = "\n" + item.captured(1) + bullet + (item.hasCaptured(3) ? "[ ] " : "");
-            }
+    const auto diff = difference(cellText, text);
+    applyChange(editingCell, diff.start, diff.removed, text.mid(diff.start, diff.added));
+    cellText = text;
+}
+
+void LiveEdit::finishCell()
+{
+    if (!input)
+        return;
+    auto field = std::exchange(input, nullptr);
+    field->removeEventFilter(this);
+    disconnect(field, nullptr, this, nullptr);
+    const int start = field->hasSelectedText() ? field->selectionStart() : field->cursorPosition();
+    const int end = start + field->selectedText().size();
+    const bool focus = field->hasFocus();
+    field->hide();
+    field->deleteLater();
+    if (focus)
+        view->setFocus();
+    if (!invalid && editingCell.isValid() && editingCell.document() == view->document()) {
+        QScopedValueRollback guard(writing, true);
+        QTextCursor cursor(editingCell);
+        const auto previous = editingCell.text();
+        if (cellText != previous) {
+            const auto diff = difference(previous, cellText);
+            cursor.setPosition(editingCell.position() + diff.start);
+            cursor.setPosition(cursor.position() + diff.removed, QTextCursor::KeepAnchor);
+            cursor.insertText(cellText.mid(diff.start, diff.added));
         }
+        cursor.setPosition(editingCell.position() + start);
+        cursor.setPosition(editingCell.position() + end, QTextCursor::KeepAnchor);
+        view->setTextCursor(cursor);
     }
-    cursor.insertText(insert);
+    cellText.clear();
+    editingCell = {};
+    if (pendingSyntax) {
+        pendingSyntax = false;
+        emit syntaxChanged();
+    }
+}
+
+void LiveEdit::tableAction(TableAction action)
+{
+    finishCell();
+    QTextCursor cursor;
+    if (!active || invalid || !changeTable(view->textCursor(), action, cursor)) {
+        emit protectedText();
+        return;
+    }
     source->setTextCursor(cursor);
     emit rebuild();
 }
 
-void LiveEdit::join(bool previous)
+void LiveEdit::moveCell(bool backwards, bool vertical)
 {
-    auto block = view->textCursor().block();
-    auto a = mapping(previous ? block.previous() : block);
-    auto b = mapping(previous ? block : block.next());
-    if (!a || !b || a->code != b->code) {
-        emit protectedText();
+    auto cursor = view->textCursor();
+    auto table = cursor.currentTable();
+    if (!table || cursor.hasComplexSelection())
         return;
+    const auto here = table->cellAt(cursor);
+    const int cols = table->columns();
+    int next = here.row() * cols + here.column() + (backwards ? -1 : 1) * (vertical ? cols : 1);
+    if (next < 0)
+        return;
+    if (next >= table->rows() * cols) {
+        tableAction(TableAction::AddRow);
+        if (vertical)
+            return;
+        table = view->textCursor().currentTable();
+        if (!table || next >= table->rows() * cols)
+            return;
     }
-    QTextCursor cursor(a->lastBlock());
-    cursor.movePosition(QTextCursor::EndOfBlock);
-    if (cursor.position() >= b->source.position())
-        return;
-    cursor.setPosition(b->source.position(), QTextCursor::KeepAnchor);
-    if (!cursor.selectedText().trimmed().isEmpty() || prefix.match(b->source.text()).capturedLength() > 0) {
-        emit protectedText();
-        return;
-    }
-    cursor.removeSelectedText();
-    source->setTextCursor(cursor);
-    emit rebuild();
+    auto dest = table->cellAt(next / cols, next % cols).firstCursorPosition();
+    if (!vertical)
+        dest.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    view->setTextCursor(dest);
 }
 
 bool LiveEdit::eventFilter(QObject *target, QEvent *event)
 {
+    if (input && target == input) {
+        if (event->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(event)->reason() != Qt::PopupFocusReason)
+            finishCell();
+        if (event->type() == QEvent::KeyPress) {
+            auto key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Escape) {
+                finishCell();
+                return true;
+            }
+            if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab
+                || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter
+                || key->matches(QKeySequence::Undo) || key->matches(QKeySequence::Redo)) {
+                finishCell();
+                return eventFilter(view, event);
+            }
+        }
+    }
+    if (active && target == view && event->type() == QEvent::InputMethod && !input && beginCell(event))
+        return true;
+    if (input && target == view->viewport() && (event->type() == QEvent::MouseButtonPress
+                                               || event->type() == QEvent::Resize))
+        finishCell();
+    if (active && target == view->viewport() && event->type() == QEvent::MouseButtonPress) {
+        auto mouse = static_cast<QMouseEvent *>(event);
+        auto cursor = view->cursorForPosition(mouse->position().toPoint());
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        const auto rect = view->cursorRect(cursor);
+        const auto distance = rect.left() - mouse->position().x();
+        if (mouse->button() == Qt::LeftButton && cursor.block().textList()
+            && distance > 0 && distance <= rect.height() && mouse->position().y() >= rect.top()
+            && mouse->position().y() <= rect.bottom()
+            && cursor.blockFormat().marker() != QTextBlockFormat::MarkerType::NoMarker) {
+            toggleTask(cursor.block());
+            return true;
+        }
+    }
+    if (active && target == view->viewport() && event->type() == QEvent::ContextMenu) {
+        auto context = static_cast<QContextMenuEvent *>(event);
+        auto cursor = context->reason() == QContextMenuEvent::Keyboard
+            ? view->textCursor() : view->cursorForPosition(context->pos());
+        if (auto table = cursor.currentTable()) {
+            if (cursor.block() != view->textCursor().block())
+                view->setTextCursor(cursor);
+            std::unique_ptr<QMenu> menu(view->createStandardContextMenu());
+            menu->addSeparator();
+            const auto add = [this, &menu](const QString &name, TableAction action) {
+                return menu->addAction(name, this, [this, action] { tableAction(action); });
+            };
+            add("下方插入行", TableAction::AddRow);
+            add("删除当前行", TableAction::DeleteRow)->setEnabled(table->cellAt(cursor).row() != 0);
+            add("右侧插入列", TableAction::AddColumn);
+            add("删除当前列", TableAction::DeleteColumn)->setEnabled(table->columns() > 1);
+            menu->addSeparator();
+            add("列左对齐", TableAction::Left);
+            add("列居中", TableAction::Center);
+            add("列右对齐", TableAction::Right);
+            menu->exec(context->globalPos());
+            return true;
+        }
+    }
     if (active && target == view->viewport() && event->type() == QEvent::MouseButtonDblClick) {
         const auto mouse = static_cast<QMouseEvent *>(event);
         const auto cursor = view->cursorForPosition(mouse->position().toPoint());
@@ -521,15 +495,49 @@ bool LiveEdit::eventFilter(QObject *target, QEvent *event)
     }
     if (active && target == view && event->type() == QEvent::KeyPress) {
         auto key = static_cast<QKeyEvent *>(event);
+        // Unhandled keys can bubble up from the editor. Never send them
+        // back to the child that just ignored them.
+        if (input)
+            return true;
         if (key->matches(QKeySequence::Undo) || key->matches(QKeySequence::Redo)) {
             emit historyRequested(key->matches(QKeySequence::Redo));
             return true;
         }
-        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+        const auto cursor = view->textCursor();
+        const bool enter = key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter;
+        const bool tab = key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab;
+        const bool reverse = key->key() == Qt::Key_Backtab || key->modifiers().testFlag(Qt::ShiftModifier);
+        if ((enter || tab) && cursor.currentTable()) {
+            if (enter && key->modifiers().testFlag(Qt::ControlModifier))
+                tableAction(TableAction::AddRow);
+            else
+                moveCell(reverse, enter);
+            return true;
+        }
+        if (cursor.block().textList()) {
+            if (tab) {
+                indentList(reverse);
+                return true;
+            }
+            if (enter && key->modifiers().testFlag(Qt::ControlModifier)) {
+                toggleTask(cursor.block());
+                return true;
+            }
+            if (!cursor.hasSelection() && cursor.atBlockStart() && key->key() == Qt::Key_Backspace
+                && cursor.block().textList()->format().indent() > 1) {
+                indentList(true);
+                return true;
+            }
+        }
+        if (enter) {
             paragraph();
             return true;
         }
-        const auto cursor = view->textCursor();
+        const bool typing = !key->text().isEmpty() && key->text().front().isPrint()
+            && !key->modifiers().testFlag(Qt::ControlModifier);
+        if ((typing || key->key() == Qt::Key_Backspace || key->key() == Qt::Key_Delete
+             || key->matches(QKeySequence::Paste) || key->matches(QKeySequence::Cut)) && beginCell(event))
+            return true;
         if (!cursor.hasSelection() && ((key->key() == Qt::Key_Backspace && cursor.atBlockStart())
             || (key->key() == Qt::Key_Delete && cursor.atBlockEnd()))) {
             join(key->key() == Qt::Key_Backspace);

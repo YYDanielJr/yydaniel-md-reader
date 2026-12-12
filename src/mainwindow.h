@@ -38,7 +38,7 @@ private:
     void buildWindow();
     void buildCommands(QHBoxLayout *row);
     void buildFormatBar(QHBoxLayout *row);
-    void formatText(const std::function<void()> &operation);
+    void formatText(const std::function<void()> &operation, bool inlineText = false);
     void history(bool redo);
     void editExpression(int index, const QString &body);
     void buildSearch(QHBoxLayout *row);
@@ -46,6 +46,8 @@ private:
     void applyAppearance();
     void setZoom(int percent);
     void updateStatus();
+    void updateEditHint();
+    void showProtectedHint();
     void updateTitle();
     void scheduleRefresh();
     void refresh();
@@ -70,7 +72,7 @@ private:
     bool updating = false;
     bool dirty = true;
     bool outlineDirty = true;
-    QTimer timer;
+    QTimer timer, hintTimer;
 
     Editor *editor;
     Preview *preview;

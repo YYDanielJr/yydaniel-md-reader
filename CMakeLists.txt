@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(YYMarkdownReader VERSION 0.3.0 LANGUAGES CXX)
+project(YYMarkdownReader VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,9 @@ add_library(inkpage_ui STATIC
     src/graphics.cpp src/graphics.h
     src/preview.cpp src/preview.h
     src/liveedit.cpp src/liveedit.h
+    src/liveblocks.cpp
+    src/livemap.cpp src/livemap.h
+    src/livetable.cpp src/livetable.h
     src/mainwindow.cpp src/mainwindow.h
 )
 target_include_directories(inkpage_ui PUBLIC src)
@@ -50,7 +53,7 @@ target_link_libraries(inkpage_ui PUBLIC Qt6::Widgets PRIVATE Qt6::Svg)
 target_compile_definitions(inkpage_ui PRIVATE INKPAGE_VERSION="${PROJECT_VERSION}"
     INKPAGE_RENDER_MODULE="${render_name}")
 qt_add_resources(inkpage_ui guide PREFIX "/" BASE assets FILES assets/example.md)
-qt_add_resources(inkpage_ui examples PREFIX "/" BASE docs FILES docs/graphics.md)
+qt_add_resources(inkpage_ui examples PREFIX "/" BASE docs FILES docs/graphics.md docs/editing.md)
 
 qt_add_executable(YYMarkdownReader WIN32 MACOSX_BUNDLE src/main.cpp)
 target_link_libraries(YYMarkdownReader PRIVATE inkpage_ui)

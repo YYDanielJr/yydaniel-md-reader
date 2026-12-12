@@ -66,5 +66,7 @@ Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $folder
 $docs = New-Item -ItemType Directory -Force -Path (Join-Path $folder "docs")
 Copy-Item -LiteralPath (Join-Path $root "docs\split.png") -Destination $docs.FullName
 Copy-Item -LiteralPath (Join-Path $root "docs\graphics.md") -Destination $docs.FullName
+Copy-Item -LiteralPath (Join-Path $root "docs\editing.md") -Destination $docs.FullName
+Copy-Item -LiteralPath (Join-Path $root "docs\editing.png") -Destination $docs.FullName
 Compress-Archive -LiteralPath $folder -DestinationPath $archive -CompressionLevel Optimal
 Get-Item -LiteralPath $archive | Select-Object FullName, Length

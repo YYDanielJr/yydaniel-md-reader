@@ -1,9 +1,11 @@
 #pragma once
 
+#include "livetable.h"
 #include <QObject>
 #include <QTextBlock>
 
 class Editor;
+class QLineEdit;
 class Preview;
 struct ParsedMarkdown;
 
@@ -20,6 +22,9 @@ public:
     void attach();
     bool selectSource(bool notify = true);
     void restoreCursor();
+    void tableAction(Live::TableAction action);
+    bool formatSelection(const QString &left, const QString &right);
+    void finishCell();
 
 signals:
     void rebuild();
@@ -33,8 +38,14 @@ protected:
 
 private:
     void changed(int position, int removed, int added);
+    void applyChange(QTextBlock block, int start, int removed, QString text);
+    bool beginCell(QEvent *event);
+    void cellChanged(const QString &text);
     void paragraph();
     void join(bool previous);
+    void moveCell(bool backwards, bool vertical);
+    void indentList(bool outdent);
+    void toggleTask(QTextBlock block);
     void rejectEdit();
     Editor *source;
     Preview *view;
@@ -42,4 +53,8 @@ private:
     QString marker;
     QTextBlock caretLine;
     QMetaObject::Connection changes;
+    QLineEdit *input = nullptr;
+    QTextBlock editingCell;
+    QString cellText;
+    bool pendingSyntax = false;
 };

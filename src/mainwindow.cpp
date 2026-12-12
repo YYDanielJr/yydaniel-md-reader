@@ -141,10 +141,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         preview->ensureCursorVisible();
     });
     connect(live, &LiveEdit::historyRequested, this, &MainWindow::history);
-    connect(live, &LiveEdit::protectedText, this, [this] {
-        editHint->setText("请在源码中修改此处  Ctrl+1");
-        QTimer::singleShot(3200, editHint, &QLabel::clear);
-    });
+    hintTimer.setSingleShot(true);
+    connect(&hintTimer, &QTimer::timeout, this, &MainWindow::updateEditHint);
+    connect(live, &LiveEdit::protectedText, this, &MainWindow::showProtectedHint);
+    connect(preview, &Preview::cursorPositionChanged, this, &MainWindow::updateEditHint);
     connect(editor, &Editor::cursorPositionChanged, this, &MainWindow::updateStatus);
     connect(editor, &Editor::modificationChanged, this, &MainWindow::updateTitle);
     connect(editor, &Editor::undoAvailable, undoButton, &QToolButton::setEnabled);
@@ -352,6 +352,7 @@ void MainWindow::buildCommands(QHBoxLayout *row)
     auto extra = new QMenu(more);
     menuButton(more, extra);
     extra->addAction("打开示例", this, [this] { newDocument(":/example.md"); });
+    extra->addAction("即时编辑示例", this, [this] { newDocument(":/editing.md"); });
     extra->addAction("公式与图表示例", this, [this] { newDocument(":/graphics.md"); });
     extra->addAction("关于 YY Markdown阅读器", this, [this] {
         QMessageBox::about(this, "关于 YY Markdown阅读器", "YY Markdown Reader  " INKPAGE_VERSION "\nYY Markdown阅读器\n\nQt " QT_VERSION_STR);
@@ -378,7 +379,11 @@ void MainWindow::buildFormatBar(QHBoxLayout *row)
     const auto inlineButton = [&](Glyph icon, const QString &label, const QString &left,
                                   const QString &right, const QKeySequence &key) {
         connect(button(row, icon, label, key), &QToolButton::clicked, this,
-                [this, left, right, label] { formatText([&] { editor->wrap(left, right, label); }); });
+                [this, left, right, label] {
+                    if (mode == Visual && live->formatSelection(left, right))
+                        return;
+                    formatText([&] { editor->wrap(left, right, label); }, true);
+                });
     };
     inlineButton(Glyph::Bold, "加粗", "**", "**", QKeySequence::Bold);
     inlineButton(Glyph::Italic, "斜体", "*", "*", QKeySequence::Italic);
@@ -477,6 +482,7 @@ void MainWindow::editExpression(int index, const QString &body)
 
 void MainWindow::history(bool redo)
 {
+    live->finishCell();
     if (redo)
         editor->redo();
     else
@@ -487,10 +493,35 @@ void MainWindow::history(bool redo)
     }
 }
 
-void MainWindow::formatText(const std::function<void()> &operation)
+void MainWindow::showProtectedHint()
 {
-    if (mode == Visual && !live->selectSource())
+    editHint->setText("请在源码中修改此处  Ctrl+1");
+    hintTimer.start(3200);
+}
+
+void MainWindow::updateEditHint()
+{
+    if (mode != Visual || hintTimer.isActive())
         return;
+    const auto cursor = preview->textCursor();
+    if (cursor.currentTable())
+        editHint->setText("Tab 换格    右键编辑行列");
+    else if (cursor.block().textList())
+        editHint->setText("Tab 缩进    Shift+Tab 减少缩进");
+    else
+        editHint->clear();
+}
+
+void MainWindow::formatText(const std::function<void()> &operation, bool inlineText)
+{
+    if (mode == Visual) {
+        if (!inlineText && preview->textCursor().currentTable()) {
+            showProtectedHint();
+            return;
+        }
+        if (!live->selectSource())
+            return;
+    }
     operation();
     if (mode == Visual) {
         refresh();
@@ -613,6 +644,7 @@ void MainWindow::setMode(Mode next)
         editor->ensureLoaded();
     modes->button(mode)->setChecked(true);
     formatBar->setVisible(mode != Read);
+    hintTimer.stop();
     editHint->clear();
     editHint->setVisible(mode == Visual);
     sync->setVisible(mode == Split);
@@ -767,7 +799,9 @@ void MainWindow::newDocument(const QString &samplePath)
 {
     if (!maybeSave())
         return;
-    if (mode == Read)
+    if (samplePath == ":/editing.md")
+        setMode(Visual);
+    else if (mode == Read)
         setMode(Split);
     const bool showExample = !samplePath.isEmpty();
     QFile sample(samplePath);
@@ -811,6 +845,7 @@ bool MainWindow::openFile(const QString &path)
 
 void MainWindow::setDocument(DocumentFile info, const QString &text, bool isExample)
 {
+    live->finishCell();
     if (mode == Visual)
         QApplication::inputMethod()->reset();
     updating = true;
