@@ -37,6 +37,8 @@ protected:
 private:
     void buildWindow();
     void buildCommands(QHBoxLayout *row);
+    void buildWidthMenu(QHBoxLayout *row);
+    void setPageWidth(int pixels, bool fullWidth = false);
     void buildFormatBar(QHBoxLayout *row);
     void formatText(const std::function<void()> &operation, bool inlineText = false);
     void history(bool redo);
@@ -80,7 +82,7 @@ private:
     QSplitter *splitter;
     QWidget *formatBar = nullptr, *findBar, *outline;
     QButtonGroup *modes;
-    QToolButton *sync, *outlineButton, *undoButton, *redoButton, *zoomButton;
+    QToolButton *sync, *outlineButton, *undoButton, *redoButton, *zoomButton, *widthButton;
     QLabel *positionLabel, *formatLabel, *nameLabel, *hint, *empty;
     QLabel *editHint;
     QLineEdit *query;

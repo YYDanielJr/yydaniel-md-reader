@@ -24,6 +24,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
@@ -320,6 +321,7 @@ void MainWindow::buildCommands(QHBoxLayout *row)
     right->setSpacing(3);
     row->addLayout(right, 1);
     right->addStretch();
+    buildWidthMenu(right);
     connect(button(right, Glyph::Search, "查找", QKeySequence::Find), &QToolButton::clicked,
             this, [this] { toggleSearch(true); });
     auto theme = button(right, Glyph::Sun, "外观");
@@ -341,11 +343,19 @@ void MainWindow::buildCommands(QHBoxLayout *row)
     themes->addSeparator();
     auto customize = themes->addAction("个性化…", QKeySequence("Ctrl+,"), this, [this] {
         Preferences dialog(colors, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            colors.look = dialog.appearance();
-            colors.look.write(settings);
-            applyAppearance();
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        const auto next = dialog.appearance();
+        auto resized = colors.look;
+        resized.pageWidth = next.pageWidth;
+        resized.fullWidth = next.fullWidth;
+        if (resized == next) {
+            setPageWidth(next.pageWidth, next.fullWidth);
+            return;
         }
+        colors.look = next;
+        colors.look.write(settings);
+        applyAppearance();
     });
     addAction(customize);
     auto more = button(right, Glyph::More, "更多");
@@ -357,6 +367,66 @@ void MainWindow::buildCommands(QHBoxLayout *row)
     extra->addAction("关于 YY Markdown阅读器", this, [this] {
         QMessageBox::about(this, "关于 YY Markdown阅读器", "YY Markdown Reader  " INKPAGE_VERSION "\nYY Markdown阅读器\n\nQt " QT_VERSION_STR);
     });
+}
+
+void MainWindow::buildWidthMenu(QHBoxLayout *row)
+{
+    widthButton = button(row, Glyph::Width, "预览宽度");
+    widthButton->setObjectName("previewWidth");
+    widthButton->setToolTip("预览宽度\n拖动正文两侧可调整宽度");
+    auto menu = new QMenu(widthButton);
+    menuButton(widthButton, menu);
+    auto full = menu->addAction("铺满窗口");
+    full->setCheckable(true);
+    connect(full, &QAction::triggered, this, [this](bool on) { setPageWidth(colors.look.pageWidth, on); });
+    menu->addSeparator();
+    const auto preset = [this, menu](const QString &name, int pixels) {
+        auto action = menu->addAction(name + "\t" + QString::number(pixels) + " px");
+        action->setCheckable(true);
+        action->setData(pixels);
+        connect(action, &QAction::triggered, this, [this, pixels] { setPageWidth(pixels); });
+    };
+    preset("窄幅", 640);
+    preset("默认", Appearance::defaultPageWidth);
+    preset("宽幅", 1200);
+    auto custom = menu->addAction("自定义…");
+    custom->setCheckable(true);
+    connect(custom, &QAction::triggered, this, [this] {
+        const int pixels = Preferences::choosePageWidth(colors, this);
+        if (pixels)
+            setPageWidth(pixels);
+    });
+    connect(menu, &QMenu::aboutToShow, this, [this, menu, full, custom] {
+        const auto &look = colors.look;
+        full->setChecked(look.fullWidth);
+        bool matched = false;
+        for (auto action : menu->actions()) {
+            if (!action->data().isValid())
+                continue;
+            const bool match = action->data().toInt() == look.pageWidth;
+            action->setChecked(match && !look.fullWidth);
+            matched |= match;
+        }
+        custom->setChecked(!matched && !look.fullWidth);
+        custom->setText(matched ? "自定义…" : QString("自定义…\t%1 px").arg(look.pageWidth));
+    });
+    connect(preview, &Preview::pageWidthRequested, this, [this](int pixels) { setPageWidth(pixels); });
+}
+
+void MainWindow::setPageWidth(int pixels, bool fullWidth)
+{
+    auto &look = colors.look;
+    if (look.pageWidth == pixels && look.fullWidth == fullWidth)
+        return;
+    look.pageWidth = pixels;
+    look.fullWidth = fullWidth;
+    look.writePageWidth(settings);
+    if (mode == Source)
+        return;
+    live->finishCell();
+    // Reflow the existing preview without scrolling the source pane in response.
+    const QScopedValueRollback<bool> guard(updating, true);
+    preview->setPageWidth(pixels, fullWidth);
 }
 
 void MainWindow::buildFormatBar(QHBoxLayout *row)
@@ -648,6 +718,7 @@ void MainWindow::setMode(Mode next)
     editHint->clear();
     editHint->setVisible(mode == Visual);
     sync->setVisible(mode == Split);
+    widthButton->setVisible(mode != Source);
     editor->setVisible(mode == Source || mode == Split);
     preview->setVisible(mode != Source);
     if (mode == Source) {

@@ -5,14 +5,17 @@
 #include "preview.h"
 #include "preferences.h"
 
+#include <QCheckBox>
 #include <QFile>
 #include <QFontComboBox>
 #include <QInputMethodEvent>
+#include <QLabel>
 #include <QPainter>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QScrollBar>
 #include <QSyntaxHighlighter>
@@ -481,12 +484,192 @@ private slots:
         QCOMPARE(edit->source(), "one");
     }
 
+    void previewWidth()
+    {
+        QSettings settings;
+        settings.setValue("theme", 2);
+        settings.setValue("appearance/pageWidth", 721);
+        MainWindow window;
+        window.resize(1440, 720);
+        window.show();
+        window.setMode(MainWindow::Read);
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto view = window.findChild<Preview *>();
+        auto button = window.findChild<QToolButton *>("previewWidth");
+        QVERIFY(button && button->isVisible());
+        auto menu = button->menu();
+        auto full = menu->actions().first();
+        auto custom = menu->actions().last();
+        auto doc = view->document();
+        QCOMPARE(view->viewport()->width(), 721);
+        menu->popup(button->mapToGlobal(button->rect().bottomLeft()));
+        capture(*menu, "width-menu");
+        QVERIFY(custom->isChecked());
+        menu->hide();
+        full->trigger();
+        QCOMPARE(view->viewport()->width(), view->width());
+        window.resize(1610, 680);
+        QCOMPARE(view->viewport()->width(), view->width());
+        QVERIFY(Appearance::read(settings).fullWidth);
+        QCOMPARE(Appearance::read(settings).pageWidth, 721);
+        MainWindow reopened;
+        reopened.resize(1410, 600);
+        reopened.setMode(MainWindow::Read);
+        reopened.show();
+        auto other = reopened.findChild<Preview *>();
+        QTRY_COMPARE(other->viewport()->width(), other->width());
+        reopened.hide();
+        full->trigger();
+        QCOMPARE(view->viewport()->width(), 721);
+
+        QTimer::singleShot(50, this, [] {
+            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            dialog->findChild<QSpinBox *>()->setValue(1057);
+            capture(*dialog, "width-custom");
+            dialog->accept();
+        });
+        custom->trigger();
+        QCOMPARE(view->viewport()->width(), 1057);
+        QCOMPARE(Appearance::read(settings).pageWidth, 1057);
+        window.resize(780, 530);
+        QCOMPARE(view->viewport()->width(), view->width());
+        window.resize(1500, 640);
+        QCOMPARE(view->viewport()->width(), 1057);
+        QCOMPARE(view->document(), doc);
+        QVERIFY(!window.isWindowModified());
+        window.setMode(MainWindow::Source);
+        QVERIFY(!button->isVisible());
+        window.setMode(MainWindow::Split);
+        QVERIFY(button->isVisible());
+        for (auto action : menu->actions())
+            if (action->data().toInt() == 640)
+                action->trigger();
+        QCOMPARE(view->viewport()->width(), 640);
+        window.setMode(MainWindow::Visual);
+        QCOMPARE(view->viewport()->width(), 640);
+    }
+
+    void previewWidthReflow()
+    {
+        MainWindow window;
+        window.resize(1520, 640);
+        window.show();
+        window.setMode(MainWindow::Read);
+        const auto path = temp.filePath("wide.md");
+        write(path, QString("## 章节\n\n%1\n\n").arg(QString("这是用来测试换行的长段落。").repeated(20)).repeated(90).toUtf8());
+        QVERIFY(window.openFile(path));
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto view = window.findChild<Preview *>();
+        auto edit = window.findChild<Editor *>();
+        auto menu = window.findChild<QToolButton *>("previewWidth")->menu();
+        auto full = menu->actions().first();
+        auto doc = view->document();
+        auto bar = view->verticalScrollBar();
+        QTRY_VERIFY(bar->maximum() > 2000);
+        bar->setValue(bar->maximum() / 2);
+        const auto anchor = view->cursorForPosition({0, 0});
+        const int y = view->cursorRect(anchor).top();
+        QVERIFY(anchor.blockNumber() > 0);
+        full->trigger();
+        QTRY_VERIFY(qAbs(view->cursorRect(anchor).top() - y) <= 1);
+        QVERIFY(edit->document()->isEmpty());
+        QVERIFY(!window.isWindowModified());
+        QCOMPARE(doc, view->document());
+        window.setMode(MainWindow::Split);
+        auto sourceBar = edit->verticalScrollBar();
+        sourceBar->setValue(sourceBar->maximum() / 3);
+        const int line = sourceBar->value();
+        for (auto action : menu->actions())
+            if (action->data().toInt() == 640)
+                action->trigger();
+        QCOMPARE(sourceBar->value(), line);
+        QCOMPARE(doc, view->document());
+        QVERIFY(!Appearance::read(QSettings()).fullWidth);
+    }
+
+    void dragPreviewWidth()
+    {
+        MainWindow window;
+        window.resize(1400, 700);
+        window.show();
+        auto edit = window.findChild<Editor *>();
+        auto view = window.findChild<Preview *>();
+        const QString source = QString("## 标题\n\n") + QString("这是一段**测试文字**，用于验证调整宽度后的换行。").repeated(10);
+        edit->insertPlainText(source);
+        window.setMode(MainWindow::Visual);
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto doc = view->document();
+        view->setTextCursor(doc->find("测试文字"));
+        auto left = view->findChild<QWidget *>("leftWidthGrip");
+        auto right = view->findChild<QWidget *>("rightWidthGrip");
+        auto label = view->findChild<QLabel *>("widthLabel");
+        QVERIFY(left && right && label);
+        const auto drag = [&](QWidget *grip, int dx, int expected) {
+            const auto center = grip->rect().center();
+            const auto target = grip->mapToGlobal(center + QPoint(dx, 0));
+            QCOMPARE(window.childAt(grip->mapTo(&window, center)), grip);
+            const int before = view->viewport()->width();
+            QTest::mousePress(grip, Qt::LeftButton, {}, center);
+            QTest::mouseMove(grip, grip->mapFromGlobal(target));
+            QVERIFY(label->isVisible());
+            QCOMPARE(label->text(), QString::number(expected) + " px");
+            QCOMPARE(view->viewport()->width(), before);
+            if (dx > 0)
+                capture(window, "width-drag");
+            QTest::mouseRelease(grip, Qt::LeftButton, {}, grip->mapFromGlobal(target));
+            QVERIFY(!label->isVisible());
+            QCOMPARE(view->viewport()->width(), expected);
+            QCOMPARE(Appearance::read(QSettings()).pageWidth, expected);
+        };
+        drag(left, -70, 1030);
+        drag(right, 65, 1160);
+        QTest::mouseDClick(right, Qt::LeftButton);
+        QCOMPARE(view->viewport()->width(), 890);
+        QCOMPARE(view->document(), doc);
+        QCOMPARE(view->textCursor().selectedText(), "测试文字");
+        QTest::mousePress(left, Qt::LeftButton);
+        QTest::mouseMove(left, left->rect().center() + QPoint(40, 0));
+        QVERIFY(label->isVisible());
+        QEvent cancel(QEvent::UngrabMouse);
+        QApplication::sendEvent(left, &cancel);
+        QTest::mouseRelease(left, Qt::LeftButton);
+        QVERIFY(!label->isVisible());
+        QCOMPARE(view->viewport()->width(), 890);
+        QCOMPARE(edit->source(), source);
+        QVERIFY(edit->document()->isModified());
+        edit->undo();
+        QVERIFY(edit->source().isEmpty());
+    }
+
+    void wideTableGrips()
+    {
+        Preview view;
+        view.resize(1250, 500);
+        view.show();
+        const auto row = QString("| 内容 ").repeated(50) + "|\n";
+        view.render(row + QString("| --- ").repeated(50) + "|\n" + row, {}, Colors(), 100);
+        QTRY_VERIFY(view.horizontalScrollBar()->isVisible());
+        for (const auto name : {"leftWidthGrip", "rightWidthGrip"}) {
+            auto grip = view.findChild<QWidget *>(name);
+            QVERIFY(grip && grip->isVisible());
+            QVERIFY(!grip->geometry().intersects(view.viewport()->geometry()));
+        }
+        view.setPageWidth(890, true);
+        QTRY_VERIFY(!view.findChild<QWidget *>("rightWidthGrip")->isVisible());
+        view.render("正文", {}, Colors(), 100);
+        QTRY_VERIFY(view.findChild<QWidget *>("rightWidthGrip")->isVisible());
+    }
+
     void customAppearance()
     {
         QSettings settings;
         settings.setValue("theme", 1);
         const auto defaults = Appearance::read(settings);
         QCOMPARE(defaults.bodySize, 17);
+        QCOMPARE(defaults.pageWidth, 890);
+        QVERIFY(!defaults.fullWidth);
         QCOMPARE(defaults.sourceSize, 16);
         QCOMPARE(Colors(false, defaults).accent, QColor("#0067b8"));
         Appearance custom;
@@ -541,11 +724,13 @@ private slots:
             if (!dialog)
                 return;
             capture(*dialog, "preferences");
+            dialog->findChild<QCheckBox *>("fullWidth")->setChecked(true);
             dialog->findChild<QSpinBox *>("bodySize")->setValue(29);
             dialog->reject();
         });
         QTest::keyClick(edit, Qt::Key_Comma, Qt::ControlModifier);
         QCOMPARE(Appearance::read(settings).bodySize, 21);
+        QVERIFY(!Appearance::read(settings).fullWidth);
         window.activateWindow();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         QTimer::singleShot(80, this, [&] {
@@ -567,7 +752,15 @@ private slots:
         QVERIFY(!window.isWindowModified());
         Preferences dark(Colors(true), nullptr);
         dark.show();
+        auto width = dark.findChild<QSpinBox *>("pageWidth");
+        width->setValue(3000);
+        auto full = dark.findChild<QCheckBox *>("fullWidth");
+        full->setChecked(true);
+        QVERIFY(!width->isEnabled() && dark.appearance().fullWidth);
         capture(dark, "preferences-dark");
+        full->setChecked(false);
+        QVERIFY(width->isEnabled());
+        QCOMPARE(dark.appearance().pageWidth, 3000);
     }
 
     void visualEditing()

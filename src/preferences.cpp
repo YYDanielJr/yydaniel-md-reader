@@ -72,16 +72,10 @@ private:
     const Appearance &look;
     bool dark;
 };
-}
 
-Preferences::Preferences(const Colors &colors, QWidget *parent)
-    : QDialog(parent), draft(colors.look)
+QString preferencesStyle(const Colors &colors)
 {
-    setWindowTitle("个性化");
-    setMinimumWidth(514);
-    setWindowFlag(Qt::WindowContextHelpButtonHint, false);
-    const bool dark = colors.paper.lightness() < 128;
-    setStyleSheet(QString(R"(
+    return QString(R"(
         QDialog { background: %1; }
         QLabel, QCheckBox { color: %2; }
         QPushButton, QComboBox, QSpinBox {
@@ -98,12 +92,57 @@ Preferences::Preferences(const Colors &colors, QWidget *parent)
         QSlider::handle:horizontal { width: 12px; margin: -6px 0; border: 2px solid %3; border-radius: 8px; background: %6; }
         QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled { background: %7; }
         QPushButton:focus, QComboBox:focus, QSpinBox:focus { border-color: %6; }
-        QPushButton:disabled, QLabel:disabled { color: %7; }
+        QPushButton:disabled, QLabel:disabled, QSpinBox:disabled { color: %7; }
         QPushButton#apply { background: %6; color: %3; padding: 4px 20px; }
         QPushButton#apply:hover { background: %2; }
         QComboBox QAbstractItemView { color: %2; background: %3; selection-background-color: %5; selection-color: %2; }
     )").arg(colors.canvas.name(), colors.text.name(), colors.paper.name(), colors.edge.name(),
-            colors.hover.name(), colors.accent.name(), colors.subtle.name()));
+            colors.hover.name(), colors.accent.name(), colors.subtle.name());
+}
+}
+
+int Preferences::choosePageWidth(const Colors &colors, QWidget *parent)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle("预览宽度");
+    dialog.setWindowFlag(Qt::WindowContextHelpButtonHint, false);
+    dialog.setStyleSheet(preferencesStyle(colors));
+    auto layout = new QGridLayout(&dialog);
+    layout->setContentsMargins(20, 18, 20, 18);
+    layout->setSpacing(14);
+    auto label = new QLabel(QString("宽度（%1 到 %2 像素）")
+                            .arg(Appearance::minPageWidth).arg(Appearance::maxPageWidth));
+    auto input = new Picker<QSpinBox>;
+    input->setAccessibleName("预览宽度");
+    input->setRange(Appearance::minPageWidth, Appearance::maxPageWidth);
+    input->setSuffix(" px");
+    input->setValue(colors.look.pageWidth);
+    input->setMinimumWidth(110);
+    input->selectAll();
+    label->setBuddy(input);
+    layout->addWidget(label, 0, 0, 1, 2);
+    layout->addWidget(input, 0, 2);
+    auto cancel = new QPushButton("取消");
+    auto apply = new QPushButton("确定");
+    cancel->setMinimumWidth(80);
+    apply->setObjectName("apply");
+    apply->setDefault(true);
+    layout->setColumnStretch(0, 1);
+    layout->addWidget(cancel, 1, 1);
+    layout->addWidget(apply, 1, 2);
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    connect(apply, &QPushButton::clicked, &dialog, &QDialog::accept);
+    return dialog.exec() == QDialog::Accepted ? input->value() : 0;
+}
+
+Preferences::Preferences(const Colors &colors, QWidget *parent)
+    : QDialog(parent), draft(colors.look)
+{
+    setWindowTitle("个性化");
+    setMinimumWidth(514);
+    setWindowFlag(Qt::WindowContextHelpButtonHint, false);
+    const bool dark = colors.paper.lightness() < 128;
+    setStyleSheet(preferencesStyle(colors));
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(22, 20, 22, 18);
     layout->setSpacing(15);
@@ -153,16 +192,23 @@ Preferences::Preferences(const Colors &colors, QWidget *parent)
     auto body = fontField(0, "正文字体", draft.bodyFamily, bodySize);
     auto source = fontField(1, "源码字体", draft.sourceFamily, sourceSize);
     auto height = spin("lineHeight", 100, 220, draft.lineHeight, "%");
-    auto width = spin("pageWidth", 480, 2000, draft.pageWidth);
+    auto width = spin("pageWidth", Appearance::minPageWidth, Appearance::maxPageWidth, draft.pageWidth);
     width->setSingleStep(20);
     label(2, "正文行高", height);
     grid->addWidget(height, 2, 1);
-    grid->addWidget(new QLabel("阅读宽度"), 2, 2);
+    grid->addWidget(new QLabel("预览宽度"), 2, 2);
     grid->addWidget(width, 2, 3);
-    width->setAccessibleName("阅读宽度");
+    width->setAccessibleName("预览宽度");
     auto numbers = new QCheckBox("显示源码行号");
-    grid->addWidget(numbers, 3, 1, 1, 3);
+    grid->addWidget(numbers, 3, 1);
     connect(numbers, &QCheckBox::toggled, this, [this](bool on) { draft.lineNumbers = on; });
+    auto full = new QCheckBox("铺满窗口");
+    full->setObjectName("fullWidth");
+    grid->addWidget(full, 3, 2, 1, 2);
+    connect(full, &QCheckBox::toggled, this, [this, width](bool on) {
+        draft.fullWidth = on;
+        width->setDisabled(on);
+    });
 
     auto accents = new QHBoxLayout;
     accents->setSpacing(7);
@@ -290,6 +336,7 @@ Preferences::Preferences(const Colors &colors, QWidget *parent)
         sourceSize->setValue(draft.sourceSize);
         height->setValue(draft.lineHeight);
         width->setValue(draft.pageWidth);
+        full->setChecked(draft.fullWidth);
         opacity->setValue(draft.opacity);
         placement->setCurrentIndex(draft.placement);
         numbers->setChecked(draft.lineNumbers);

@@ -28,7 +28,8 @@ Appearance Appearance::read(const QSettings &settings)
     look.sourceSize = number("sourceSize", look.sourceSize, 11, 36);
     look.bodySize = number("bodySize", look.bodySize, 11, 36);
     look.lineHeight = number("lineHeight", look.lineHeight, 100, 220);
-    look.pageWidth = number("pageWidth", look.pageWidth, 480, 2000);
+    look.pageWidth = number("pageWidth", look.pageWidth, minPageWidth, maxPageWidth);
+    look.fullWidth = settings.value("appearance/fullWidth", false).toBool();
     look.lineNumbers = settings.value("appearance/lineNumbers", true).toBool();
     look.accent = QColor(settings.value("appearance/accent").toString());
     look.opacity = number("opacity", look.opacity, 0, 80);
@@ -37,15 +38,21 @@ Appearance Appearance::read(const QSettings &settings)
     return look;
 }
 
+void Appearance::writePageWidth(QSettings &settings) const
+{
+    settings.setValue("appearance/pageWidth", pageWidth);
+    settings.setValue("appearance/fullWidth", fullWidth);
+}
+
 void Appearance::write(QSettings &settings) const
 {
+    writePageWidth(settings);
     settings.beginGroup("appearance");
     settings.setValue("sourceFamily", sourceFamily);
     settings.setValue("bodyFamily", bodyFamily);
     settings.setValue("sourceSize", sourceSize);
     settings.setValue("bodySize", bodySize);
     settings.setValue("lineHeight", lineHeight);
-    settings.setValue("pageWidth", pageWidth);
     settings.setValue("lineNumbers", lineNumbers);
     settings.setValue("accent", accent.isValid() ? accent.name() : QString());
     settings.setValue("background", background);
@@ -179,6 +186,7 @@ QString Colors::styleSheet() const
         QFrame#modes QToolButton:hover { background: %1; }
         QFrame#modes QToolButton:checked { background: %2; color: %7; border-color: %3; }
         QLabel#status, QLabel#empty, QLabel#hint { color: %9; background: transparent; }
+        QLabel#widthLabel { color: %7; background: %6; border: 1px solid %7; border-radius: 6px; padding: 4px 10px; }
         QPlainTextEdit, QTextBrowser, QListWidget { border: 0; background: %2; color: %5; }
         QListWidget { outline: none; }
         QListWidget::item { padding: 7px 5px; border-radius: 5px; }
@@ -291,6 +299,10 @@ QIcon glyph(Glyph symbol, const QColor &color)
         line(14, 4, 10, 20); break;
     case Glyph::Split:
         box(2, 4, 20, 16); line(12, 4, 12, 20); break;
+    case Glyph::Width:
+        line(2, 5, 2, 19); line(22, 5, 22, 19);
+        path({{9, 8}, {5, 12}, {9, 16}}); path({{15, 8}, {19, 12}, {15, 16}});
+        line(5, 12, 19, 12); break;
     case Glyph::Pencil:
         path({{3, 21}, {4, 16}, {17, 3}, {21, 7}, {8, 20}, {3, 21}});
         line(14, 6, 18, 10); break;

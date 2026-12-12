@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QInputMethodEvent>
+#include <QLabel>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QScrollBar>
@@ -213,8 +215,106 @@ void styleBlocks(QTextDocument *doc, const Colors &colors, int pixels)
 }
 }
 
+// Keep the guides outside the scrolling document. Dragging only moves these
+// widgets, so even a long document needs a single reflow on release.
+class Preview::WidthGrip final : public QWidget {
+public:
+    WidthGrip(Preview *view, int direction) : QWidget(view), view(view), direction(direction)
+    {
+        setObjectName(direction < 0 ? "leftWidthGrip" : "rightWidthGrip");
+        setAccessibleName(direction < 0 ? "预览左边界" : "预览右边界");
+        setCursor(Qt::SizeHorCursor);
+        setToolTip("拖动调整预览宽度，双击恢复默认");
+    }
+
+protected:
+    bool event(QEvent *event) override
+    {
+        if (start && (event->type() == QEvent::UngrabMouse || event->type() == QEvent::WindowDeactivate
+                      || event->type() == QEvent::Hide)) {
+            start = 0;
+            view->widthLabel->hide();
+            view->updateMargins();
+        }
+        return QWidget::event(event);
+    }
+
+    void enterEvent(QEnterEvent *) override { update(); }
+    void leaveEvent(QEvent *) override { update(); }
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!underMouse() && view->widthLabel->isHidden())
+            return;
+        QPainter p(this);
+        const int x = width() / 2;
+        auto color = view->colors.accent;
+        p.fillRect(x - 2, (height() - 40) / 2, 4, 40, color);
+        color.setAlpha(110);
+        p.fillRect(x, 0, 1, height(), color);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton)
+            return;
+        origin = event->globalPosition().toPoint().x();
+        start = view->width() - view->viewportMargins().left() - view->viewportMargins().right();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!start || !event->buttons().testFlag(Qt::LeftButton))
+            return;
+        const int pixels = draggedWidth(event);
+        auto label = view->widthLabel;
+        label->setText(QString::number(pixels) + " px");
+        label->adjustSize();
+        label->move((view->width() - label->width()) / 2, 12);
+        label->show();
+        view->positionGrips(pixels);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (!start || event->button() != Qt::LeftButton)
+            return;
+        const int pixels = draggedWidth(event);
+        const bool changed = pixels != start;
+        start = 0;
+        view->widthLabel->hide();
+        if (changed)
+            emit view->pageWidthRequested(pixels);
+        view->updateMargins();
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton)
+            emit view->pageWidthRequested(Appearance::defaultPageWidth);
+    }
+
+private:
+    int draggedWidth(QMouseEvent *event) const
+    {
+        const int delta = event->globalPosition().toPoint().x() - origin;
+        if (!delta || view->width() <= Appearance::minPageWidth)
+            return start;
+        return qBound(Appearance::minPageWidth, start + 2 * direction * delta,
+                      qMin(view->width(), Appearance::maxPageWidth));
+    }
+
+    Preview *view;
+    const int direction;
+    int start = 0, origin = 0;
+};
+
 Preview::Preview(QWidget *parent) : QTextBrowser(parent)
 {
+    widthLabel = new QLabel(this);
+    widthLabel->setObjectName("widthLabel");
+    widthLabel->hide();
+    leftGrip = new WidthGrip(this, -1);
+    rightGrip = new WidthGrip(this, 1);
     setFrameShape(QFrame::NoFrame);
     setOpenLinks(false);
     setOpenExternalLinks(false);
@@ -318,11 +418,45 @@ void Preview::showHeading(int index)
     }
 }
 
+void Preview::setPageWidth(int pixels, bool fullWidth)
+{
+    colors.look.pageWidth = pixels;
+    colors.look.fullWidth = fullWidth;
+    // Anchor the first visible line without changing the selection or caret.
+    auto bar = verticalScrollBar();
+    const auto anchor = cursorForPosition({0, 0});
+    const int top = cursorRect(anchor).top();
+    const bool atStart = bar->value() == 0;
+    updateMargins();
+    bar->setValue(atStart ? 0 : bar->value() + cursorRect(anchor).top() - top);
+}
+
+void Preview::positionGrips(int pixels)
+{
+    constexpr int gripWidth = 16;
+    const auto area = viewport()->geometry().marginsAdded(viewportMargins());
+    const int spare = qMax(0, width() - pixels);
+    // Normally use the document's 26 px padding. When content scrolls
+    // horizontally, keep the grips outside the viewport so cells stay editable.
+    const bool overflow = horizontalScrollBar()->isVisibleTo(this);
+    const int inset = overflow ? -qMin(gripWidth, spare / 2) : 4;
+    const bool room = !overflow || spare >= 2 * gripWidth || !widthLabel->isHidden();
+    leftGrip->setGeometry(area.left() + spare / 2 + inset, area.top(), gripWidth, area.height());
+    rightGrip->setGeometry(area.right() + 1 - (spare - spare / 2) - inset - gripWidth,
+                           area.top(), gripWidth, area.height());
+    for (auto grip : {leftGrip, rightGrip}) {
+        grip->setVisible(room && width() > Appearance::minPageWidth);
+        grip->update();
+    }
+}
+
 void Preview::updateMargins()
 {
-    const int side = qMax(0, (width() - colors.look.pageWidth) / 2);
-    if (viewportMargins().left() != side)
-        setViewportMargins(side, 0, side, 0);
+    const int spare = colors.look.fullWidth ? 0 : qMax(0, width() - colors.look.pageWidth);
+    const QMargins margins(spare / 2, 0, spare - spare / 2, 0);
+    if (viewportMargins() != margins)
+        setViewportMargins(margins);
+    positionGrips(width() - spare);
 }
 
 void Preview::resizeEvent(QResizeEvent *event)

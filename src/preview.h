@@ -5,6 +5,7 @@
 #include <QTextBrowser>
 
 class LiveEdit;
+class QLabel;
 
 class Preview final : public QTextBrowser {
     Q_OBJECT
@@ -19,11 +20,13 @@ public:
     void release();
     bool isRendering() const { return graphics.busy(); }
     void showHeading(int index);
+    void setPageWidth(int pixels, bool fullWidth);
 
 signals:
     void openRequested(const QString &path);
     void graphicsReady();
     void compositionFinished();
+    void pageWidthRequested(int pixels);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -31,6 +34,10 @@ protected:
     void inputMethodEvent(QInputMethodEvent *event) override;
 
 private:
+    class WidthGrip;
+    WidthGrip *leftGrip, *rightGrip;
+    QLabel *widthLabel;
+    void positionGrips(int pixels);
     void updateMargins();
     void replaceDocument(QTextDocument *next);
     void jumpTo(const QTextBlock &block);

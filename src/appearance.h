@@ -10,19 +10,23 @@ class QSettings;
 enum class Glyph {
     File, Open, Save, Undo, Redo, Source, Split, Preview, Search, Outline,
     More, Down, Heading, Bold, Italic, Strike, Code, Link, Quote, Bullet,
-    Task, Sync, Up, Close, Minus, Plus, Sun, Moon, Image, Pencil
+    Task, Sync, Up, Close, Minus, Plus, Sun, Moon, Image, Pencil, Width
 };
 
 struct Appearance {
+    static constexpr int minPageWidth = 320, defaultPageWidth = 890, maxPageWidth = 8192;
+
     QString sourceFamily, bodyFamily;
-    int sourceSize = 16, bodySize = 17, lineHeight = 132, pageWidth = 890;
-    bool lineNumbers = true;
+    int sourceSize = 16, bodySize = 17, lineHeight = 132, pageWidth = defaultPageWidth;
+    bool fullWidth = false, lineNumbers = true;
     QColor accent;
     QString background;
     QImage image;
     int opacity = 12, placement = 0;
 
     static Appearance read(const QSettings &settings);
+    bool operator==(const Appearance &) const = default;
+    void writePageWidth(QSettings &settings) const;
     void write(QSettings &settings) const;
     bool loadImage(const QString &path);
     void paintImage(QPainter &painter, const QRect &area) const;
